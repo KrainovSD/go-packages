@@ -142,6 +142,46 @@ func NewPulsarConsumer(client pulsar.Client, opts *PulsarConsumerOptions) (pulsa
 	return consumer, nil
 }
 
+type PulsarReaderOptions struct {
+	Topic                   string
+	Name                    string
+	StartMessageID          []byte
+	StartMessageIDInclusive bool
+	ReceiverQueueSize       int
+}
+
+func NewPulsarReader(client pulsar.Client, opts *PulsarReaderOptions) (pulsar.Reader, error) {
+	if opts.Topic == "" {
+		return nil, fmt.Errorf("pulsar reader: topic required")
+	}
+	var readerOptions = pulsar.ReaderOptions{
+		Topic:                   opts.Topic,
+		StartMessageIDInclusive: opts.StartMessageIDInclusive,
+	}
+	if opts.Name != "" {
+		readerOptions.SubscriptionName = opts.Name
+	}
+	if opts.ReceiverQueueSize > 0 {
+		readerOptions.ReceiverQueueSize = opts.ReceiverQueueSize
+	}
+	if len(opts.StartMessageID) > 0 {
+		var startMessageID pulsar.MessageID
+		var err error
+		if startMessageID, err = pulsar.DeserializeMessageID(opts.StartMessageID); err != nil {
+			return nil, fmt.Errorf("pulsar reader: deserialize start message id: %w", err)
+		}
+		readerOptions.StartMessageID = startMessageID
+	} else {
+		readerOptions.StartMessageID = pulsar.EarliestMessageID()
+	}
+	var reader pulsar.Reader
+	var err error
+	if reader, err = client.CreateReader(readerOptions); err != nil {
+		return nil, fmt.Errorf("create pulsar reader for topic %s: %w", opts.Topic, err)
+	}
+	return reader, nil
+}
+
 func newPulsarAuthentication(s *PulsarSecurityOptions, logger *slog.Logger) (pulsar.Authentication, error) {
 	var kinds []string
 	if s.Token != "" {

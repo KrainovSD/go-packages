@@ -48,9 +48,10 @@ func NewKafkaProducer(ctx context.Context, opts *KafkaProducerOptions) (*kafka.P
 
 func NewKafkaConsumer(ctx context.Context, opts *KafkaConsumerOptions) (*kafka.Consumer, error) {
 	var cm = &kafka.ConfigMap{
-		"bootstrap.servers":  strings.Join(opts.Servers, ","),
-		"group.id":           opts.ConsumerGroup,
-		"enable.auto.commit": false,
+		"bootstrap.servers":    strings.Join(opts.Servers, ","),
+		"group.id":             opts.ConsumerGroup,
+		"enable.auto.commit":   false,
+		"enable.partition.eof": opts.PartitionEOF,
 	}
 	if opts.AutoOffsetReset != "" {
 		cm.SetKey("auto.offset.reset", strings.ToLower(opts.AutoOffsetReset))
@@ -69,6 +70,44 @@ func NewKafkaConsumer(ctx context.Context, opts *KafkaConsumerOptions) (*kafka.C
 		return consumer, fmt.Errorf("subscribe topics: %w", err)
 	}
 
+	return consumer, nil
+}
+
+func NewKafkaAssignConsumer(ctx context.Context, opts *KafkaAssignConsumerOptions) (*kafka.Consumer, error) {
+	var cm = &kafka.ConfigMap{
+		"bootstrap.servers":    strings.Join(opts.Servers, ","),
+		"group.id":             opts.GroupID,
+		"enable.auto.commit":   false,
+		"enable.partition.eof": opts.PartitionEOF,
+	}
+	if opts.AutoOffsetReset != "" {
+		cm.SetKey("auto.offset.reset", strings.ToLower(opts.AutoOffsetReset))
+	}
+	if opts.ClientID != "" {
+		cm.SetKey("client.id", opts.ClientID)
+	}
+	applySecurity(cm, &opts.SecurityOptions)
+	var consumer *kafka.Consumer
+	var err error
+	if consumer, err = kafka.NewConsumer(cm); err != nil {
+		return consumer, fmt.Errorf("create kafka assign consumer: %w", err)
+	}
+	var partitions = make([]kafka.TopicPartition, 0, len(opts.Assignments))
+	for _, a := range opts.Assignments {
+		var offset = kafka.Offset(a.Offset)
+		if a.Offset == 0 {
+			offset = kafka.OffsetInvalid
+		}
+		partitions = append(partitions, kafka.TopicPartition{
+			Topic:     &a.Topic,
+			Partition: a.Partition,
+			Offset:    offset,
+		})
+	}
+	if err = consumer.Assign(partitions); err != nil {
+		_ = consumer.Close()
+		return consumer, fmt.Errorf("assign kafka partitions: %w", err)
+	}
 	return consumer, nil
 }
 

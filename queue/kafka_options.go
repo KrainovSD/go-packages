@@ -30,4 +30,21 @@ type KafkaConsumerOptions struct {
 	ConsumeTopics   []string
 	AutoOffsetReset string // earliest, latest
 	ClientID        string
+	PartitionEOF    bool
+}
+
+type KafkaPartitionAssignment struct {
+	Topic     string
+	Partition int32
+	Offset    int64
+}
+
+type KafkaAssignConsumerOptions struct {
+	SecurityOptions KafkaSecurityOptions
+	Servers         []string
+	GroupID         string
+	ClientID        string
+	AutoOffsetReset string // earliest, latest
+	Assignments     []KafkaPartitionAssignment
+	PartitionEOF    bool
 }
