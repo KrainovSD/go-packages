@@ -13,14 +13,14 @@ type ipHeader struct {
 }
 
 var ipHeaders = []ipHeader{
-	{name: "CF-Connecting-IP"},
-	{name: "True-Client-IP"},
+	{name: "Cf-Connecting-Ip"},
+	{name: "True-Client-Ip"},
 	{name: "Forwarded", rfc7239: true},
-	{name: "X-Real-IP"},
+	{name: "X-Real-Ip"},
 	{name: "X-Forwarded-For", commaSep: true},
-	{name: "X-Client-IP"},
+	{name: "X-Client-Ip"},
 	{name: "X-Forwarded", commaSep: true},
-	{name: "X-Cluster-Client-IP"},
+	{name: "X-Cluster-Client-Ip"},
 }
 
 func DetectIP(req *http.Request) string {
