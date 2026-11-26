@@ -50,15 +50,11 @@ func (config *Config) setDefaults() {
 }
 
 type BackgroundWorkerConfig struct {
-	Capacity int
-	Workers  int
-	OnPanic  func(err error, stack []byte, original any)
+	Workers int
+	OnPanic func(err error, stack []byte, original any)
 }
 
 func (config *BackgroundWorkerConfig) setDefaults() {
-	if config.Capacity == 0 {
-		config.Capacity = 64
-	}
 	if config.Workers == 0 {
 		config.Workers = runtime.NumCPU()
 	}

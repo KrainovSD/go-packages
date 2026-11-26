@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"sync"
 	"time"
 )
+
+const workerQueueFactor = 3
 
 type backgroundTask struct {
 	Fn      func(ctx context.Context)
@@ -18,23 +21,33 @@ type backgroundTask struct {
 }
 
 type BackgroundWorker struct {
-	tasks   chan backgroundTask
-	workers sync.WaitGroup
-	onPanic func(err error, stack []byte, original any)
-	mu      sync.RWMutex
-	stopped bool
-	logger  *slog.Logger
+	tasks    chan backgroundTask
+	pending  []backgroundTask
+	notify   chan struct{}
+	done     chan struct{}
+	dispatch sync.WaitGroup
+	workers  sync.WaitGroup
+	stopOnce sync.Once
+	onPanic  func(err error, stack []byte, original any)
+	mu       sync.Mutex
+	stopped  bool
+	logger   *slog.Logger
 }
 
-func NewBackgroundWorker(capacity int, workers int, onPanic func(err error, stack []byte, original any), logger *slog.Logger) *BackgroundWorker {
+func NewBackgroundWorker(workers int, onPanic func(err error, stack []byte, original any), logger *slog.Logger) *BackgroundWorker {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 			Level:     slog.LevelInfo,
 			AddSource: false,
 		}))
 	}
+	if workers < 1 {
+		workers = runtime.NumCPU()
+	}
 	var bg = &BackgroundWorker{
-		tasks:   make(chan backgroundTask, capacity),
+		tasks:   make(chan backgroundTask, workers*workerQueueFactor),
+		notify:  make(chan struct{}, 1),
+		done:    make(chan struct{}),
 		onPanic: onPanic,
 		logger:  logger,
 	}
@@ -45,6 +58,7 @@ func NewBackgroundWorker(capacity int, workers int, onPanic func(err error, stac
 			}
 		})
 	}
+	bg.dispatch.Go(bg.dispatchLoop)
 	return bg
 }
 
@@ -83,27 +97,58 @@ func (bg *BackgroundWorker) run(task backgroundTask) {
 	task.Fn(ctx)
 }
 
-func (bg *BackgroundWorker) Stop() {
-	bg.mu.Lock()
-	if !bg.stopped {
-		bg.stopped = true
-		close(bg.tasks)
+func (bg *BackgroundWorker) dispatchLoop() {
+	for {
+		bg.mu.Lock()
+		for len(bg.pending) > 0 {
+			var task = bg.pending[0]
+			bg.pending[0] = backgroundTask{}
+			bg.pending = bg.pending[1:]
+			bg.mu.Unlock()
+			bg.tasks <- task
+			bg.mu.Lock()
+		}
+		bg.pending = nil
+		var stop = bg.stopped
+		bg.mu.Unlock()
+		if stop {
+			return
+		}
+		select {
+		case <-bg.notify:
+		case <-bg.done:
+		}
 	}
-	bg.mu.Unlock()
+}
+
+func (bg *BackgroundWorker) Stop() {
+	bg.stopOnce.Do(func() {
+		bg.mu.Lock()
+		bg.stopped = true
+		close(bg.done)
+		bg.mu.Unlock()
+		bg.dispatch.Wait()
+		close(bg.tasks)
+	})
 	bg.workers.Wait()
 }
 
 // Send task to limited queue
 func (bg *BackgroundWorker) Do(ctx context.Context, fn func(ctx context.Context), timeout time.Duration) bool {
-	bg.mu.RLock()
-	defer bg.mu.RUnlock()
+	bg.mu.Lock()
 	if bg.stopped {
+		bg.mu.Unlock()
 		return false
 	}
-	bg.tasks <- backgroundTask{
+	bg.pending = append(bg.pending, backgroundTask{
 		Ctx:     ctx,
 		Fn:      fn,
 		Timeout: timeout,
+	})
+	bg.mu.Unlock()
+	select {
+	case bg.notify <- struct{}{}:
+	default:
 	}
 	return true
 }

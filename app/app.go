@@ -134,7 +134,7 @@ func New(config *Config) *App {
 		Logger:   logger,
 		Traces:   traceProvider,
 		Metrics:  metricProvider,
-		BgWorker: NewBackgroundWorker(config.BackgroundWorker.Capacity, config.BackgroundWorker.Workers, config.BackgroundWorker.OnPanic, logger),
+		BgWorker: NewBackgroundWorker(config.BackgroundWorker.Workers, config.BackgroundWorker.OnPanic, logger),
 		hooks:    hooks,
 		config:   config,
 		mux:      mux,
