@@ -21,8 +21,9 @@ type Provider struct {
 }
 
 type ProviderOptions struct {
-	Service string
-	Logger  *slog.Logger
+	Service        string
+	Logger         *slog.Logger
+	HandlerOptions *promhttp.HandlerOpts
 }
 
 func NewProvider(opts *ProviderOptions) *Provider {
@@ -61,9 +62,14 @@ func NewProvider(opts *ProviderOptions) *Provider {
 	)
 	otel.SetMeterProvider(meterProvider)
 
-	var handler http.Handler = promhttp.HandlerFor(registry, promhttp.HandlerOpts{
-		EnableOpenMetrics: false,
-	})
+	var handlerOptions = opts.HandlerOptions
+	if handlerOptions == nil {
+		handlerOptions = &promhttp.HandlerOpts{
+			EnableOpenMetrics:  false,
+			DisableCompression: true,
+		}
+	}
+	var handler http.Handler = promhttp.HandlerFor(registry, *handlerOptions)
 
 	return &Provider{
 		registry:          registry,
@@ -101,7 +107,6 @@ func (p *Provider) Handle() http.Handler {
 	if p.registry == nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
-			return
 		})
 	}
 	return p.handler
