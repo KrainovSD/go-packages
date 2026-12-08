@@ -10,11 +10,12 @@ type hookOnResourceInit struct {
 	Duration time.Duration
 	Fn       func(ctx context.Context) (func(context.Context), error)
 }
-type hookOnPreStartup = func() error
-type hookOnPostStartup = func() error
-type hookOnPreShutdown = func()
-type hookOnPostShutdown = func()
+type hookOnPreStartup = func(ctx context.Context) error
+type hookOnPostStartup = func(ctx context.Context) error
+type hookOnPreShutdown = func(ctx context.Context)
+type hookOnPostShutdown = func(ctx context.Context)
 type hooksCleanup struct {
+	Name     string
 	Duration time.Duration
 	Fn       func(context.Context)
 }
@@ -44,28 +45,28 @@ func (h *Hooks) OnResourceInit(name string, duration time.Duration, fn func(ctx 
 
 }
 
-func (h *Hooks) OnPreStartup(fn func() error) {
+func (h *Hooks) OnPreStartup(fn func(ctx context.Context) error) {
 	if fn == nil {
 		return
 	}
 	h.onPreStartup = append(h.onPreStartup, fn)
 }
 
-func (h *Hooks) OnPostStartup(fn func() error) {
+func (h *Hooks) OnPostStartup(fn func(ctx context.Context) error) {
 	if fn == nil {
 		return
 	}
 	h.onPostStartup = append(h.onPostStartup, fn)
 }
 
-func (h *Hooks) OnPreShutdown(fn func()) {
+func (h *Hooks) OnPreShutdown(fn func(ctx context.Context)) {
 	if fn == nil {
 		return
 	}
 	h.onPreShutdown = append(h.onPreShutdown, fn)
 }
 
-func (h *Hooks) OnPostShutdown(fn func()) {
+func (h *Hooks) OnPostShutdown(fn func(ctx context.Context)) {
 	if fn == nil {
 		return
 	}

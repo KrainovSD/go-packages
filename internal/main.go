@@ -137,7 +137,7 @@ func main() {
 		}, nil
 	})
 
-	server.Hooks().OnPreStartup(func() error {
+	server.Hooks().OnPreStartup(func(ctx context.Context) error {
 
 		if err = router.InitRoutes(&router.RoutesOptions{
 			M:      server.Mux(),
@@ -149,7 +149,7 @@ func main() {
 		}
 		return nil
 	})
-	server.Hooks().OnPostStartup(func() error {
+	server.Hooks().OnPostStartup(func(ctx context.Context) error {
 		fmt.Println("Server started on", conf.Default.System.Port)
 		return nil
 	})
