@@ -21,6 +21,21 @@ func NewKeyedMutex[T comparable]() *KeyedMutex[T] {
 	}
 }
 
+func (m *KeyedMutex[T]) TryLock(key T) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var raw, ok = m.mus[key]
+	if !ok {
+		raw = &mutex{}
+		m.mus[key] = raw
+	}
+	if !raw.mu.TryLock() {
+		return false
+	}
+	raw.used++
+	return true
+}
+
 func (m *KeyedMutex[T]) Lock(key T) {
 	m.mu.Lock()
 	var raw, ok = m.mus[key]
