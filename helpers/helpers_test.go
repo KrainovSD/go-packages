@@ -41,6 +41,49 @@ func TestSafeWork(t *testing.T) {
 	})
 }
 
+func TestToPtrNonEmpty(t *testing.T) {
+	t.Run("nil for zero value", func(t *testing.T) {
+		var cases = []struct {
+			name string
+			got  bool
+		}{
+			{name: "string", got: ToPtrNonEmpty("") == nil},
+			{name: "int", got: ToPtrNonEmpty(0) == nil},
+			{name: "bool", got: ToPtrNonEmpty(false) == nil},
+		}
+		for _, testCase := range cases {
+			if !testCase.got {
+				t.Errorf("%s: expected nil for zero value", testCase.name)
+			}
+		}
+	})
+	t.Run("pointer for non-empty value", func(t *testing.T) {
+		var strPtr = ToPtrNonEmpty("hello")
+		if strPtr == nil || *strPtr != "hello" {
+			t.Errorf("expected pointer to \"hello\", got %v", strPtr)
+		}
+		var intPtr = ToPtrNonEmpty(42)
+		if intPtr == nil || *intPtr != 42 {
+			t.Errorf("expected pointer to 42, got %v", intPtr)
+		}
+		var boolPtr = ToPtrNonEmpty(true)
+		if boolPtr == nil || *boolPtr != true {
+			t.Errorf("expected pointer to true, got %v", boolPtr)
+		}
+	})
+	t.Run("independent pointers", func(t *testing.T) {
+		var first = ToPtrNonEmpty("a")
+		var second = ToPtrNonEmpty("a")
+		if first == second {
+			t.Error("expected distinct pointers for equal values")
+		}
+		*first = "b"
+		if *second != "a" {
+			t.Errorf("expected second value unaffected, got %q", *second)
+		}
+	})
+}
+
 func TestRandomHex(t *testing.T) {
 	t.Run("length", func(t *testing.T) {
 		var value, err = RandomHex(32)

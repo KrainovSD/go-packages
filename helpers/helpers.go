@@ -133,6 +133,14 @@ func FromPtr[T comparable](v *T) T {
 	return *v
 }
 
+func ToPtrNonEmpty[T comparable](v T) *T {
+	var d T
+	if d == v {
+		return nil
+	}
+	return &v
+}
+
 func WithDefaultPtr[T comparable](f *T, s T) T {
 	if f != nil {
 		return *f
