@@ -215,10 +215,13 @@ type Oauth struct {
 	oidcIdTokenVerifier *oidc.IDTokenVerifier // can be nil
 }
 
-func New(o *OauthOptions) (*Oauth, error) {
+func New(ctx context.Context, o *OauthOptions) (*Oauth, error) {
 	var err error
 	if err = o.validate(); err != nil {
 		return nil, fmt.Errorf("validate options: %w", err)
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	var opts = o.newDefault()
 	var userInfoURL = opts.Provider.UserInfoURL
@@ -227,7 +230,7 @@ func New(o *OauthOptions) (*Oauth, error) {
 	var oidcProvider *oidc.Provider
 	var oidcIdTokenVerifier *oidc.IDTokenVerifier
 	if opts.Provider.Issuer != "" {
-		if oidcProvider, err = oidc.NewProvider(context.WithValue(context.Background(), oauth2.HTTPClient, opts.Http), opts.Provider.Issuer); err != nil {
+		if oidcProvider, err = oidc.NewProvider(context.WithValue(ctx, oauth2.HTTPClient, opts.Http), opts.Provider.Issuer); err != nil {
 			return nil, fmt.Errorf("new oidc provider: %w", err)
 		}
 		oidcIdTokenVerifier = oidcProvider.Verifier(&oidc.Config{
@@ -300,7 +303,9 @@ func (o *Oauth) extractToken(r *http.Request, cookieInfo *OauthCookie) (string, 
 	var err error
 	var token = r.Header.Get("Authorization")
 	if token != "" {
-		token = strings.Replace(token, "Bearer ", "", 1)
+		if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
+			token = token[7:]
+		}
 	} else if cookieInfo != nil {
 		var cookie *http.Cookie
 		if cookie, err = r.Cookie(cookieInfo.Name); err != nil {
@@ -316,7 +321,7 @@ func (o *Oauth) extractToken(r *http.Request, cookieInfo *OauthCookie) (string, 
 	return token, nil
 }
 
-func (o *Oauth) sendError(w http.ResponseWriter, r *http.Request, err error, status int) {
+func (o *Oauth) sendError(w http.ResponseWriter, err error, status int) {
 	if status == 0 {
 		status = 409
 	}

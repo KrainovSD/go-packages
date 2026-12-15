@@ -1,4 +1,4 @@
-package helpers
+package p256
 
 import (
 	"crypto/aes"
@@ -14,52 +14,45 @@ import (
 	"io"
 )
 
-type CryptP256Options struct {
-	PrivateKey        string
-	ExternalPublicKey string
-}
-type CryptP256 struct {
-	privateKey        []byte
-	externalPublicKey []byte
+func NewKeys() (private []byte, public []byte, err error) {
+	var curve = ecdh.P256()
+	var privateKey *ecdh.PrivateKey
+	if privateKey, err = curve.GenerateKey(rand.Reader); err != nil {
+		return private, public, fmt.Errorf("gen private key: %w", err)
+	}
+	private = privateKey.Bytes()
+	public = privateKey.PublicKey().Bytes()
+	return private, public, nil
 }
 
-func CreateP256PublicKeyFromPrivate(privateKey string) (string, error) {
-	var privateKeyBytes []byte
+func NewPublic(private []byte) ([]byte, error) {
 	var err error
-	if privateKeyBytes, err = base64.StdEncoding.DecodeString(privateKey); err != nil {
-		return "", fmt.Errorf("decode private key: %w", err)
-	}
 	var curve = ecdh.P256()
 	var key *ecdh.PrivateKey
-	if key, err = curve.NewPrivateKey(privateKeyBytes); err != nil {
-		return "", fmt.Errorf("parse private key: %w", err)
+	if key, err = curve.NewPrivateKey(private); err != nil {
+		return nil, fmt.Errorf("parse private key: %w", err)
 	}
-	return base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
+	return key.PublicKey().Bytes(), nil
 }
 
-func CreateCryptP256(o CryptP256Options) (*CryptP256, error) {
-	var err error
-	var privateKeyBytes []byte
-	var externalPublicKeyBytes []byte
+func BytesToString(content []byte) string {
+	return base64.StdEncoding.EncodeToString(content)
+}
 
-	if privateKeyBytes, err = base64.StdEncoding.DecodeString(o.PrivateKey); err != nil {
+func BytesFromString(content string) ([]byte, error) {
+	var err error
+	var raw []byte
+	if raw, err = base64.StdEncoding.DecodeString(content); err != nil {
 		return nil, fmt.Errorf("decode private key: %w", err)
 	}
-	if externalPublicKeyBytes, err = base64.StdEncoding.DecodeString(o.ExternalPublicKey); err != nil {
-		return nil, fmt.Errorf("decode external public key: %w", err)
-	}
-
-	return &CryptP256{
-		privateKey:        privateKeyBytes,
-		externalPublicKey: externalPublicKeyBytes,
-	}, nil
+	return raw, nil
 }
 
-func EncryptP256(content []byte, publicKey []byte) ([]byte, error) {
+func Encrypt(content []byte, public []byte) ([]byte, error) {
 	var err error
 	var curve = ecdh.P256()
-	var externalPublicKey *ecdh.PublicKey
-	if externalPublicKey, err = curve.NewPublicKey(publicKey); err != nil {
+	var publicKey *ecdh.PublicKey
+	if publicKey, err = curve.NewPublicKey(public); err != nil {
 		return nil, fmt.Errorf("parse external public key: %w", err)
 	}
 	var ephemeralPrivateKey *ecdh.PrivateKey
@@ -68,7 +61,7 @@ func EncryptP256(content []byte, publicKey []byte) ([]byte, error) {
 	}
 	var ephemeralPublicKey = ephemeralPrivateKey.PublicKey()
 	var sharedSecret []byte
-	if sharedSecret, err = ephemeralPrivateKey.ECDH(externalPublicKey); err != nil {
+	if sharedSecret, err = ephemeralPrivateKey.ECDH(publicKey); err != nil {
 		return nil, fmt.Errorf("get shared ECDH secret: %w", err)
 	}
 	var salt = make([]byte, 32)
@@ -98,33 +91,22 @@ func EncryptP256(content []byte, publicKey []byte) ([]byte, error) {
 	cipherInfo = append(cipherInfo, salt...)
 	cipherInfo = append(cipherInfo, nonce...)
 	cipherInfo = append(cipherInfo, cipherContent...)
-
 	return cipherInfo, nil
 }
 
-func EncryptedBytesP256ToString(encrypted []byte) string {
-	return base64.StdEncoding.EncodeToString(encrypted)
-}
-
-func EncryptedStringP256ToBytes(encrypted string) ([]byte, error) {
-	var decoded []byte
-	var err error
-	if decoded, err = base64.StdEncoding.DecodeString(encrypted); err != nil {
-		return nil, fmt.Errorf("decode base64: %w", err)
-	}
-	return decoded, nil
-}
-
-func DecryptP256(content []byte, privateKey []byte) ([]byte, error) {
+func Decrypt(content []byte, private []byte) ([]byte, error) {
 	var err error
 	var decrypted []byte
+	if len(content) < 109 {
+		return decrypted, fmt.Errorf("decrypt p256: content too short: %d bytes, expected at least 109", len(content))
+	}
 	var externalEphemeralPublicBytes = content[:65]
 	var salt = content[65:97]
 	var nonce = content[97:109]
 	var encrypted = content[109:]
 	var curve = ecdh.P256()
-	var key *ecdh.PrivateKey
-	if key, err = curve.NewPrivateKey(privateKey); err != nil {
+	var privateKey *ecdh.PrivateKey
+	if privateKey, err = curve.NewPrivateKey(private); err != nil {
 		return decrypted, fmt.Errorf("parse private key: %w", err)
 	}
 	var externalEphemeralPublicKey *ecdh.PublicKey
@@ -132,7 +114,7 @@ func DecryptP256(content []byte, privateKey []byte) ([]byte, error) {
 		return decrypted, fmt.Errorf("parse external ephemeral public key: %w", err)
 	}
 	var sharedSecret []byte
-	if sharedSecret, err = key.ECDH(externalEphemeralPublicKey); err != nil {
+	if sharedSecret, err = privateKey.ECDH(externalEphemeralPublicKey); err != nil {
 		return decrypted, fmt.Errorf("get shared secret: %w", err)
 	}
 	var hkdfReader = hkdfNew(sha256.New, sharedSecret, salt, nil)
@@ -152,47 +134,6 @@ func DecryptP256(content []byte, privateKey []byte) ([]byte, error) {
 		return decrypted, fmt.Errorf("decode aes: %w", err)
 	}
 	return decrypted, nil
-}
-
-func (c *CryptP256) EncryptP256(content []byte) ([]byte, error) {
-	return EncryptP256(content, c.externalPublicKey)
-}
-
-func (c *CryptP256) DecryptP256(content []byte) ([]byte, error) {
-	return DecryptP256(content, c.privateKey)
-}
-
-func KeyGenP256() ([]byte, []byte, error) {
-	var err error
-	var curve = ecdh.P256()
-	var privateKey *ecdh.PrivateKey
-	var privateBytes []byte
-	var publicBytes []byte
-
-	if privateKey, err = curve.GenerateKey(rand.Reader); err != nil {
-		return privateBytes, publicBytes, fmt.Errorf("gen private key: %w", err)
-	}
-
-	privateBytes = privateKey.Bytes()
-	publicBytes = privateKey.PublicKey().Bytes()
-
-	return privateBytes, publicBytes, nil
-}
-func KeyGenP256String() (string, string, error) {
-	var err error
-	var private string
-	var public string
-	var privateBytes []byte
-	var publicBytes []byte
-
-	if privateBytes, publicBytes, err = KeyGenP256(); err != nil {
-		return private, public, fmt.Errorf("get keys: %w", err)
-	}
-
-	private = base64.StdEncoding.EncodeToString(privateBytes)
-	public = base64.StdEncoding.EncodeToString(publicBytes)
-
-	return private, public, err
 }
 
 /** FROM OFFICIAL GO PACKAGE */

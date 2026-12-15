@@ -1,4 +1,4 @@
-package helpers
+package print
 
 import (
 	"encoding/json"
@@ -61,7 +61,7 @@ func PrintAnyBytes(bytes []byte) {
 	fmt.Println(any)
 }
 
-func PrintSctruct(bytes any) {
+func PrintStruct(bytes any) {
 	fmt.Printf("%+v", bytes)
 }
 

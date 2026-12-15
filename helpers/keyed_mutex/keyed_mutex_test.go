@@ -1,4 +1,4 @@
-package helpers
+package keyedmutex
 
 import (
 	"fmt"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestKeyedMutexSameKeyMutualExclusion(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	var inSection atomic.Int32
 	var violated atomic.Bool
 	var wg sync.WaitGroup
@@ -34,7 +34,7 @@ func TestKeyedMutexSameKeyMutualExclusion(t *testing.T) {
 }
 
 func TestKeyedMutexDifferentKeysNotBlocked(t *testing.T) {
-	var km = NewKeyedMutex[int]()
+	var km = New[int]()
 	km.Lock(1)
 	var locked = make(chan struct{})
 	go func() {
@@ -54,7 +54,7 @@ func TestKeyedMutexDifferentKeysNotBlocked(t *testing.T) {
 }
 
 func TestKeyedMutexWaiterKeepsEntryAlive(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	km.Lock("doc-1")
 	var acquired = make(chan struct{})
 	go func() {
@@ -93,7 +93,7 @@ func TestKeyedMutexWaiterKeepsEntryAlive(t *testing.T) {
 }
 
 func TestKeyedMutexSequentialReuse(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	for i := range 100 {
 		var key = fmt.Sprintf("key-%d", i%5)
 		km.Lock(key)
@@ -108,7 +108,7 @@ func TestKeyedMutexSequentialReuse(t *testing.T) {
 }
 
 func TestKeyedMutexConcurrentMixedKeys(t *testing.T) {
-	var km = NewKeyedMutex[int]()
+	var km = New[int]()
 	var inSection [4]atomic.Int32
 	var violated atomic.Bool
 	var wg sync.WaitGroup
@@ -135,7 +135,7 @@ func TestKeyedMutexConcurrentMixedKeys(t *testing.T) {
 }
 
 func TestKeyedMutexUnlockMissingKeyPanics(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	defer func() {
 		if recover() == nil {
 			t.Error("expected panic on unlock of missing key")
@@ -145,7 +145,7 @@ func TestKeyedMutexUnlockMissingKeyPanics(t *testing.T) {
 }
 
 func TestKeyedMutexTryLockAcquiresFreeKey(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	if !km.TryLock("doc-1") {
 		t.Fatal("expected TryLock to succeed on free key")
 	}
@@ -159,7 +159,7 @@ func TestKeyedMutexTryLockAcquiresFreeKey(t *testing.T) {
 }
 
 func TestKeyedMutexTryLockFailsOnHeldKey(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	km.Lock("doc-1")
 	var done = make(chan bool)
 	go func() {
@@ -177,7 +177,7 @@ func TestKeyedMutexTryLockFailsOnHeldKey(t *testing.T) {
 }
 
 func TestKeyedMutexTryLockFailsOnTryLockHeldKey(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	if !km.TryLock("doc-1") {
 		t.Fatal("expected first TryLock to succeed")
 	}
@@ -201,7 +201,7 @@ func TestKeyedMutexTryLockFailsOnTryLockHeldKey(t *testing.T) {
 }
 
 func TestKeyedMutexTryLockUnlockReleasesPlainLock(t *testing.T) {
-	var km = NewKeyedMutex[string]()
+	var km = New[string]()
 	if !km.TryLock("doc-1") {
 		t.Fatal("expected TryLock to succeed")
 	}
@@ -223,7 +223,7 @@ func TestKeyedMutexTryLockUnlockReleasesPlainLock(t *testing.T) {
 }
 
 func TestKeyedMutexConcurrentTryLockMutualExclusion(t *testing.T) {
-	var km = NewKeyedMutex[int]()
+	var km = New[int]()
 	var inSection [4]atomic.Int32
 	var violated atomic.Bool
 	var tryLocked atomic.Int32
@@ -256,7 +256,7 @@ func TestKeyedMutexConcurrentTryLockMutualExclusion(t *testing.T) {
 }
 
 func TestKeyedMutexMixedLockTryLock(t *testing.T) {
-	var km = NewKeyedMutex[int]()
+	var km = New[int]()
 	var inSection [4]atomic.Int32
 	var violated atomic.Bool
 	var wg sync.WaitGroup

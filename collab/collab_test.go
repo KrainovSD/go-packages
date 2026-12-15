@@ -18,9 +18,7 @@ func TestCollabClose(t *testing.T) {
 	var c = newTestCollab(t, nil, nil)
 	var r = newTestRoom(t, c, "room1", "hello", nil)
 	c.rooms.set("room1", r)
-	var ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	c.Close(ctx)
+	c.Close()
 	c.mu.RLock()
 	if !c.closed {
 		c.mu.RUnlock()
@@ -36,10 +34,8 @@ func TestCollabClose(t *testing.T) {
 
 func TestCollabCloseIsIdempotent(t *testing.T) {
 	var c = newTestCollab(t, nil, nil)
-	var ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	c.Close(ctx)
-	c.Close(ctx)
+	c.Close()
+	c.Close()
 }
 
 func TestHandleNameNotDefined(t *testing.T) {

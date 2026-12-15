@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"sync"
 	"time"
 
-	"github.com/KrainovSD/go-packages/helpers"
+	"github.com/KrainovSD/go-packages/helpers/async"
 	"github.com/reearth/ygo/crdt"
 	"github.com/reearth/ygo/encoding"
 	ysync "github.com/reearth/ygo/sync"
@@ -106,7 +107,7 @@ func New(optsPtr *Options) (*Collab, error) {
 	}, nil
 }
 
-func (c *Collab) Close(ctx context.Context) {
+func (c *Collab) Close() {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -115,14 +116,11 @@ func (c *Collab) Close(ctx context.Context) {
 	c.closed = true
 	c.mu.Unlock()
 	var rooms = c.rooms.val()
-	helpers.LimitWork(ctx, 0, func(ctx context.Context) error {
-		helpers.AsyncWork(helpers.GetMaxThreads(), len(rooms), func(i int) error {
-			rooms[i].close()
-			return nil
-		})
-		c.wgRoomClose.Wait()
+	_ = async.Work(context.Background(), runtime.NumCPU(), len(rooms), func(ctx context.Context, i int) error {
+		rooms[i].close()
 		return nil
 	})
+	c.wgRoomClose.Wait()
 }
 
 func (c *Collab) GetRoomsByUserId(userId string) []string {

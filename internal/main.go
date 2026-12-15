@@ -23,7 +23,10 @@ import (
 
 func main() {
 	var err error
-	var conf *config.Config = config.Create()
+	var conf *config.Config
+	if conf, err = config.Create(); err != nil {
+		panic(err.Error())
+	}
 	if err = conf.Validate(); err != nil {
 		panic(err.Error())
 	}

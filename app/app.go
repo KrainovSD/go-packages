@@ -10,10 +10,10 @@ import (
 	"os/signal"
 	"slices"
 	"strconv"
-	"sync"
 	"syscall"
 	"time"
 
+	"github.com/KrainovSD/go-packages/helpers"
 	"github.com/KrainovSD/go-packages/logs"
 	"github.com/KrainovSD/go-packages/metrics"
 	"github.com/KrainovSD/go-packages/traces"
@@ -34,6 +34,20 @@ type App struct {
 }
 
 func New(config *Config) *App {
+	var cloneConfig = *config
+	if config.BackgroundWorker != nil {
+		var backgroundWorker = *config.BackgroundWorker
+		cloneConfig.BackgroundWorker = &backgroundWorker
+	}
+	if config.Server != nil {
+		var server = *config.Server
+		cloneConfig.Server = &server
+	}
+	if config.Observability != nil {
+		var observability = *config.Observability
+		cloneConfig.Observability = &observability
+	}
+	config = &cloneConfig
 	config.setDefaults()
 	if config.Observability.Pprof {
 		go startPprof(config.Observability.PprofPort)
@@ -165,20 +179,33 @@ func (a *App) Hooks() *Hooks {
 }
 
 func (a *App) Start() {
-	a.resourceInit()
-	var errChan = make(chan error, 1)
-	go func() {
-		var listener, err = net.Listen("tcp", a.server.Addr)
-		if err != nil {
-			errChan <- err
+	a.startHooks()
+	var listener net.Listener
+	var err error
+	if err = helpers.SafeWork(func() error {
+		var lerr error
+		if listener, lerr = net.Listen("tcp", a.server.Addr); lerr != nil {
+			return fmt.Errorf("listen %s: %w", a.server.Addr, lerr)
+		}
+		return nil
+	}); err != nil {
+		a.panic(fmt.Errorf("create listener: %w", err))
+		return
+	}
+	for i, fn := range a.hooks.onPostStartup {
+		var herr error
+		var start = time.Now()
+		a.Logger.Info("post startup", "index", i, "status", "started")
+		if herr = helpers.SafeWork(func() error { return fn(context.Background()) }); herr != nil {
+			listener.Close()
+			a.Logger.Error("post startup", "index", i, "status", "error", "error", herr.Error())
+			a.panic(fmt.Errorf("post startup index %d: %w", i, herr))
 			return
 		}
-		defer listener.Close()
-		for _, fn := range a.hooks.onPostStartup {
-			if err = fn(context.Background()); err != nil {
-				errChan <- err
-			}
-		}
+		a.Logger.Info("post startup", "index", i, "status", "finished", "duration", time.Since(start))
+	}
+	var errChan = make(chan error, 1)
+	go func() {
 		errChan <- a.server.Serve(listener)
 	}()
 	var signalCtx, cancelSignal = signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -193,69 +220,67 @@ func (a *App) Start() {
 	case <-signalCtx.Done():
 		a.Logger.Info("signal for shutdown received")
 	}
+	listener.Close()
 	a.shutdown()
 
 }
 
-func (a *App) resourceInit() {
+func (a *App) startHooks() {
 	var err error
 	var globalCtx, cancel = context.WithTimeout(context.Background(), a.config.StartupTimeout)
 	defer cancel()
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for _, i := range a.hooks.onResourceInit {
-			select {
-			case <-globalCtx.Done():
-				err = globalCtx.Err()
-				return
-			default:
-			}
-			var ctx, cancel = context.WithTimeout(globalCtx, i.Duration)
-			var cleanFn func(ctx context.Context)
-			var start = time.Now()
-			a.Logger.Info("startup resource init", "name", i.Name, "status", "started")
-			if cleanFn, err = i.Fn(ctx); err != nil {
-				a.Logger.Error("startup resource init", "name", i.Name, "status", "error", "duration", time.Since(start), "error", err)
-				cancel()
-				return
-			}
-			a.Logger.Info("startup resource init", "name", i.Name, "status", "finished", "duration", time.Since(start))
+resources:
+	for _, i := range a.hooks.onResourceInit {
+		select {
+		case <-globalCtx.Done():
+			err = globalCtx.Err()
+			break resources
+		default:
+		}
+		var ctx, cancel = context.WithTimeout(globalCtx, i.Duration)
+		var cleanFn func(ctx context.Context)
+		var start = time.Now()
+		a.Logger.Info("startup resource init", "name", i.Name, "status", "started")
+		if err = helpers.SafeWork(func() error {
+			var ierr error
+			cleanFn, ierr = i.Fn(ctx)
+			return ierr
+		}); err != nil {
 			cancel()
-			if cleanFn != nil {
-				select {
-				case <-globalCtx.Done():
-					var cleanCtx, cancelCleanCtx = context.WithTimeout(context.Background(), i.Duration)
-					var start = time.Now()
-					a.Logger.Info("resource clean", "name", i.Name, "status", "started")
-					cleanFn(cleanCtx)
-					a.Logger.Info("resource clean", "name", i.Name, "status", "finished", "duration", time.Since(start))
-					cancelCleanCtx()
-					err = globalCtx.Err()
-					return
-				default:
-				}
-				a.hooks.cleanup = append(a.hooks.cleanup, hooksCleanup{
-					Name:     i.Name,
-					Duration: i.Duration,
-					Fn:       cleanFn,
-				})
-			}
+			a.Logger.Error("startup resource init", "name", i.Name, "status", "error", "duration", time.Since(start), "error", err)
+			break resources
 		}
-		for i, fn := range a.hooks.onPreStartup {
-			var start = time.Now()
-			a.Logger.Info("pre startup", "index", i, "status", "started")
-			if err = fn(globalCtx); err != nil {
-				a.Logger.Error("pre startup", "index", i, "status", "error", "error", err.Error())
-				return
-			}
-			a.Logger.Info("pre startup", "index", i, "status", "finished", "duration", time.Since(start))
+		a.Logger.Info("startup resource init", "name", i.Name, "status", "finished", "duration", time.Since(start))
+		cancel()
+		if cleanFn != nil {
+			a.hooks.cleanup = append(a.hooks.cleanup, hooksCleanup{
+				Name:     i.Name,
+				Duration: i.Duration,
+				Fn:       cleanFn,
+			})
 		}
-	})
-	wg.Wait()
+	}
 	if err != nil {
-		a.BgWorker.Stop()
-		a.cleanup(context.Background())
-		panic(fmt.Errorf("startup: %w", err))
+		a.panic(err)
+	}
+preStartup:
+	for i, fn := range a.hooks.onPreStartup {
+		select {
+		case <-globalCtx.Done():
+			err = globalCtx.Err()
+			break preStartup
+		default:
+		}
+		var start = time.Now()
+		a.Logger.Info("pre startup", "index", i, "status", "started")
+		if err = helpers.SafeWork(func() error { return fn(globalCtx) }); err != nil {
+			a.Logger.Error("pre startup", "index", i, "status", "error", "error", err.Error())
+			break
+		}
+		a.Logger.Info("pre startup", "index", i, "status", "finished", "duration", time.Since(start))
+	}
+	if err != nil {
+		a.panic(err)
 	}
 }
 
@@ -266,7 +291,12 @@ func (a *App) shutdown() {
 	for i, preShutdownFn := range a.hooks.onPreShutdown {
 		var start = time.Now()
 		a.Logger.Info("pre shutdown", "index", i, "status", "started")
-		preShutdownFn(ctx)
+		if err = helpers.SafeWork(func() error {
+			preShutdownFn(ctx)
+			return nil
+		}); err != nil {
+			a.Logger.Error("pre shutdown", "index", i, "status", "error", "error", err.Error())
+		}
 		a.Logger.Info("pre shutdown", "index", i, "status", "finished", "duration", time.Since(start))
 	}
 	var serverCtx, cancelServerCtx = context.WithTimeout(ctx, a.config.ShutdownTimeout*time.Duration(a.config.ShutdownServerBudgetRatio))
@@ -287,7 +317,12 @@ func (a *App) shutdown() {
 	for i, postShutdownFn := range a.hooks.onPostShutdown {
 		var start = time.Now()
 		a.Logger.Info("post shutdown", "index", i, "status", "started")
-		postShutdownFn(ctx)
+		if err = helpers.SafeWork(func() error {
+			postShutdownFn(ctx)
+			return nil
+		}); err != nil {
+			a.Logger.Error("post shutdown", "index", i, "status", "error", "error", err.Error())
+		}
 		a.Logger.Info("post shutdown", "index", i, "status", "finished", "duration", time.Since(start))
 	}
 }
@@ -302,4 +337,11 @@ func (a *App) cleanup(ctx context.Context) {
 		cancelCleanCtx()
 		a.hooks.cleanup = a.hooks.cleanup[:i:i]
 	}
+}
+
+func (a *App) panic(reason error) {
+	a.cancelShutdownSignal()
+	a.BgWorker.Stop()
+	a.cleanup(context.Background())
+	panic(fmt.Errorf("startup: %w", reason))
 }

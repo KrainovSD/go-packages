@@ -18,7 +18,7 @@ func (o *Oauth) ClearHandle() func(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var comebackUrl = frontendProto + "://" + frontendHost + o.frontend.ClearPath
-		o.clearCookies(w, frontendHost)
+		o.clearCookies(w, frontendProto)
 		http.Redirect(w, r, comebackUrl, http.StatusTemporaryRedirect)
 	}
 }

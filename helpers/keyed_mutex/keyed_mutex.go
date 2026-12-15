@@ -1,4 +1,4 @@
-package helpers
+package keyedmutex
 
 import (
 	"fmt"
@@ -10,18 +10,18 @@ type mutex struct {
 	used int
 }
 
-type KeyedMutex[T comparable] struct {
+type Mutex[T comparable] struct {
 	mu  sync.Mutex
 	mus map[T]*mutex
 }
 
-func NewKeyedMutex[T comparable]() *KeyedMutex[T] {
-	return &KeyedMutex[T]{
+func New[T comparable]() *Mutex[T] {
+	return &Mutex[T]{
 		mus: make(map[T]*mutex),
 	}
 }
 
-func (m *KeyedMutex[T]) TryLock(key T) bool {
+func (m *Mutex[T]) TryLock(key T) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var raw, ok = m.mus[key]
@@ -36,7 +36,7 @@ func (m *KeyedMutex[T]) TryLock(key T) bool {
 	return true
 }
 
-func (m *KeyedMutex[T]) Lock(key T) {
+func (m *Mutex[T]) Lock(key T) {
 	m.mu.Lock()
 	var raw, ok = m.mus[key]
 	if !ok {
@@ -48,7 +48,7 @@ func (m *KeyedMutex[T]) Lock(key T) {
 	raw.mu.Lock()
 }
 
-func (m *KeyedMutex[T]) Unlock(key T) {
+func (m *Mutex[T]) Unlock(key T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var raw, ok = m.mus[key]

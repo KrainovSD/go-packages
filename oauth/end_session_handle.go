@@ -86,6 +86,7 @@ func (o *Oauth) EndSessionHandle() func(w http.ResponseWriter, r *http.Request) 
 			var token, _ = o.extractToken(r, o.cookieSessionToken)
 			if err = o.handlers.EndSession(r.Context(), token, o.endSessionURL); err != nil {
 				redirectWithError(fmt.Errorf("process end session: %w", err))
+				return
 			}
 			o.clearCookies(w, frontendProto)
 			http.Redirect(w, r, comebackUrl, http.StatusTemporaryRedirect)

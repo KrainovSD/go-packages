@@ -23,13 +23,13 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/KrainovSD/go-packages/helpers"
+	"github.com/KrainovSD/go-packages/helpers/keyed_mutex"
 )
 
 type DB struct {
 	arenaChan      chan *Arena
 	db             *C.db_t
-	idMutexes      *helpers.KeyedMutex[uint32]
+	idMutexes      *keyedmutex.Mutex[uint32]
 	cachePerCF     []bool
 	metricsEnabled bool
 	arenaSize      uint64
@@ -78,7 +78,7 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 	return &DB{
 		arenaChan:      arenaChan,
 		db:             db,
-		idMutexes:      helpers.NewKeyedMutex[uint32](),
+		idMutexes:      keyedmutex.New[uint32](),
 		cachePerCF:     cachePerCF,
 		metricsEnabled: opts.Rocks.StatisticsLevel != nil && *opts.Rocks.StatisticsLevel > 0,
 		arenaSize:      opts.ArenaIntitialSize,

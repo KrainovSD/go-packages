@@ -14,17 +14,17 @@ func (o *Oauth) AuthProxyHandle() func(w http.ResponseWriter, r *http.Request) {
 		var err error
 		var flowId = r.Header.Get("x-flow-id")
 		if flowId == "" {
-			o.sendError(w, r, fmt.Errorf("empty flow id"), 0)
+			o.sendError(w, fmt.Errorf("empty flow id"), 0)
 			return
 		}
 		var clientCodeChallenge = r.URL.Query().Get("code_challenge")
 		if clientCodeChallenge == "" {
-			o.sendError(w, r, fmt.Errorf("empty code challenge"), 0)
+			o.sendError(w, fmt.Errorf("empty code challenge"), 0)
 			return
 		}
 		var callbackUrl = r.URL.Query().Get("redirect_uri")
 		if callbackUrl == "" {
-			o.sendError(w, r, fmt.Errorf("empty redirect url"), 0)
+			o.sendError(w, fmt.Errorf("empty redirect url"), 0)
 			return
 		}
 		var oauthState oauthState
@@ -32,11 +32,11 @@ func (o *Oauth) AuthProxyHandle() func(w http.ResponseWriter, r *http.Request) {
 			CallbackUrl:         callbackUrl,
 			ClientCodeChallenge: clientCodeChallenge,
 		}); err != nil {
-			o.sendError(w, r, fmt.Errorf("generate service state: %w", err), 0)
+			o.sendError(w, fmt.Errorf("generate service state: %w", err), 0)
 			return
 		}
 		if err = o.setOauthState(r.Context(), oauthState, flowId); err != nil {
-			o.sendError(w, r, fmt.Errorf("set flow state: %w", err), 0)
+			o.sendError(w, fmt.Errorf("set flow state: %w", err), 0)
 			return
 		}
 		var provider = *o.provider

@@ -1,6 +1,6 @@
 package helpers
 
-func FilterMutable[T any](ptr *[]T, condition func(*T) bool) {
+func FilterSlice[T any](ptr *[]T, condition func(*T) bool) {
 	n := 0
 	var zero T
 	var slice = *ptr

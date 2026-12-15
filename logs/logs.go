@@ -42,24 +42,39 @@ func (h FormatHandler) Handle(ctx context.Context, r slog.Record) error {
 	if h.colors {
 		switch r.Level {
 		case slog.LevelError:
-			builder.WriteString(colorRed + level + colorReset + " ")
+			builder.WriteString(colorRed)
+			builder.WriteString(level)
+			builder.WriteString(colorReset)
+			builder.WriteString(" ")
 		case slog.LevelWarn:
-			builder.WriteString(colorYellow + level + colorReset + " ")
+			builder.WriteString(colorYellow)
+			builder.WriteString(level)
+			builder.WriteString(colorReset)
+			builder.WriteString(" ")
 		case slog.LevelInfo:
-			builder.WriteString(colorGreen + level + colorReset + " ")
+			builder.WriteString(colorGreen)
+			builder.WriteString(level)
+			builder.WriteString(colorReset)
+			builder.WriteString(" ")
 		case slog.LevelDebug:
-			builder.WriteString(colorCyan + level + colorReset + " ")
+			builder.WriteString(colorCyan)
+			builder.WriteString(level)
+			builder.WriteString(colorReset)
+			builder.WriteString(" ")
 		default:
-			builder.WriteString(level + " ")
+			builder.WriteString(level)
+			builder.WriteString(" ")
 		}
 	} else {
-		builder.WriteString(level + " ")
+		builder.WriteString(level)
+		builder.WriteString(" ")
 	}
-
-	builder.WriteString(r.Message + " ")
+	builder.WriteString(r.Message)
+	builder.WriteString(" ")
 
 	r.Attrs(func(attr slog.Attr) bool {
-		builder.WriteString(attr.Key + "=")
+		builder.WriteString(attr.Key)
+		builder.WriteString("=")
 		if attr.Key == "duration" {
 			if dur, ok := attr.Value.Any().(time.Duration); ok {
 				builder.WriteString(formatDurationWithColor(dur, h.colors))
@@ -69,7 +84,6 @@ func (h FormatHandler) Handle(ctx context.Context, r slog.Record) error {
 		} else {
 			builder.WriteString(attr.Value.String())
 		}
-
 		builder.WriteString(" ")
 		return true
 	})
@@ -82,14 +96,12 @@ func formatDurationWithColor(d time.Duration, useColors bool) string {
 	if !useColors {
 		return d.String()
 	}
-
 	if d > 50*time.Millisecond {
 		return colorRed + d.String() + colorReset
 	}
 	if d > 20*time.Millisecond {
 		return colorYellow + d.String() + colorReset
 	}
-
 	return d.String()
 }
 

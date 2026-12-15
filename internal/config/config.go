@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/KrainovSD/go-packages/app"
-	"github.com/KrainovSD/go-packages/helpers"
+	"github.com/KrainovSD/go-packages/helpers/env"
 )
 
 type Config struct {
@@ -21,10 +21,12 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-func Create() *Config {
+func Create() (*Config, error) {
 	var config Config
-	_ = helpers.LoadEnvFile(".env")
+	if err := env.Load(".env"); err != nil {
+		return nil, fmt.Errorf("load .env: %w", err)
+	}
 	config.KafkaTopic = os.Getenv("KAFKA_TOPIC")
 	config.Default = app.NewEnvConfig("")
-	return &config
+	return &config, nil
 }

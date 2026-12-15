@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -49,12 +50,10 @@ func (s *CronJobScheduler) RegisterJob(work func() error, name string, dur time.
 	s.registeredJobs.Put(job)
 	s.logger.LogAttrs(context.Background(), slog.LevelInfo, "cron job", slog.String("message", fmt.Sprintf("executed cron job %s", name)), slog.Duration("duration", time.Since(start)))
 
-	s.wg.Add(1)
-	go func() {
+	s.wg.Go(func() {
 		var ticker = time.NewTicker(dur)
-		defer ticker.Stop()
 		defer cancel()
-		defer s.wg.Done()
+		defer ticker.Stop()
 
 	Loop:
 		for {
@@ -73,12 +72,14 @@ func (s *CronJobScheduler) RegisterJob(work func() error, name string, dur time.
 			}
 
 		}
-	}()
-
+	})
 	return job, nil
 }
 func (s *CronJobScheduler) StopJobs() {
-	for _, job := range s.registeredJobs.jobs {
+	s.registeredJobs.mutex.Lock()
+	var jobs = slices.Clone(s.registeredJobs.jobs)
+	s.registeredJobs.mutex.Unlock()
+	for _, job := range jobs {
 		job.Stop()
 	}
 	s.wg.Wait()
@@ -101,8 +102,8 @@ func (r *registeredJobs) Put(job *CronJob) {
 
 func (r *registeredJobs) Delete(job *CronJob) {
 	r.mutex.Lock()
-	FilterMutable(&r.jobs, func(t **CronJob) bool {
-		return *t == job
+	FilterSlice(&r.jobs, func(t **CronJob) bool {
+		return *t != job
 	})
 	r.mutex.Unlock()
 }

@@ -1,71 +1,38 @@
 package helpers
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"runtime"
-	"strconv"
 	"strings"
 	"time"
 )
 
-func RandomHex(length int) (string, error) {
-	bytes := make([]byte, (length+1)/2)
+func RandomBytes(length int) ([]byte, error) {
+	var bytes = make([]byte, length)
 	if _, err := rand.Read(bytes); err != nil {
+		return nil, err
+	}
+	return bytes, nil
+}
+
+func RandomHex(length int) (string, error) {
+	var bytes, err = RandomBytes((length + 1) / 2)
+	if err != nil {
 		return "", err
 	}
-
 	return hex.EncodeToString(bytes), nil
 }
 
 func RandomBase64(length int) (string, error) {
-	bytes := make([]byte, (length+1)/2)
-	if _, err := rand.Read(bytes); err != nil {
+	var bytes, err = RandomBytes((length + 1) / 2)
+	if err != nil {
 		return "", err
 	}
-
 	return base64.URLEncoding.EncodeToString(bytes), nil
-}
-
-func LoadEnvFile(path string) error {
-	var file *os.File
-	var err error
-	var scanner *bufio.Scanner
-	var line string
-	var parts []string
-	var key string
-	var value string
-
-	if file, err = os.Open(path); err != nil {
-		return err
-	}
-
-	defer file.Close()
-
-	scanner = bufio.NewScanner(file)
-	for scanner.Scan() {
-		line = scanner.Text()
-		if len(line) == 0 || line[0] == '#' {
-			continue
-		}
-
-		parts = strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
-		key = strings.TrimSpace(parts[0])
-		value = strings.TrimSpace(parts[1])
-		os.Setenv(key, value)
-	}
-
-	return scanner.Err()
 }
 
 func URLJoin(elem ...string) string {
@@ -89,57 +56,30 @@ func URLJoin(elem ...string) string {
 }
 
 func Base64ToString(str string) (string, error) {
-	decodedBytes, err := base64.StdEncoding.DecodeString(str)
+	var decodedBytes, err = base64.StdEncoding.DecodeString(str)
 	if err != nil {
 		return "", fmt.Errorf("decoding Base64 string: %w", err)
 	}
-
 	return string(decodedBytes), nil
 }
 
-func GetMaxThreads() int {
-	return runtime.NumCPU()
-}
-
-func RandomFileName(name string) (string, error) {
+func RandomFileName(original string, length int) (string, error) {
+	if length <= 0 {
+		length = 16
+	}
 	var hex string
 	var err error
-	if hex, err = RandomHex(16); err != nil {
+	if hex, err = RandomHex(length); err != nil {
 		return hex, err
 	}
 	var ext string
-	if dot := strings.LastIndex(name, "."); dot != -1 {
-		ext = name[dot+1:]
+	if dot := strings.LastIndex(original, "."); dot != -1 {
+		ext = original[dot+1:]
 		if len(ext) > 0 {
 			ext = "." + ext
 		}
 	}
-
 	return fmt.Sprintf("file_%d_%s%s", time.Now().Unix(), hex, ext), err
-}
-
-func ParseEnvSlice(env string) []string {
-	var slice = strings.Split(env, ",")
-	for i := range slice {
-		slice[i] = strings.TrimSpace(slice[i])
-	}
-	if len(slice) == 1 && slice[0] == "" {
-		slice = nil
-	}
-	return slice
-}
-
-func ParseEnvInt(env string) *int {
-	var res int
-	var err error
-	if res, err = strconv.Atoi(env); err != nil {
-		return nil
-	}
-	return &res
-}
-
-func ParseEnvBool(env string) bool {
-	return env == "true"
 }
 
 func TruncateString(str string, length int) string {
@@ -183,4 +123,37 @@ func SafeWork(fn func() error) (err error) {
 		}
 	}()
 	return fn()
+}
+
+func FromPtr[T comparable](v *T) T {
+	var i T
+	if v == nil {
+		return i
+	}
+	return *v
+}
+
+func WithDefaultPtr[T comparable](f *T, s T) T {
+	if f != nil {
+		return *f
+	}
+	return s
+}
+
+func WithDefault[T comparable](f T, s T) T {
+	var d T
+	if f != d {
+		return f
+	}
+	return s
+}
+
+func FirstNonEmpty[T comparable](vs ...T) T {
+	var d T
+	for _, v := range vs {
+		if v != d {
+			return v
+		}
+	}
+	return d
 }

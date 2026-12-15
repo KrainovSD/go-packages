@@ -16,12 +16,12 @@ func (o *Oauth) TokenHandle() func(w http.ResponseWriter, r *http.Request) {
 		var token string
 		if o.cookieRefreshToken != nil {
 			if token, err = o.extractToken(r, o.cookieRefreshToken); err != nil {
-				o.sendError(w, r, fmt.Errorf("no token found: %w", err), 401)
+				o.sendError(w, fmt.Errorf("no token found: %w", err), 401)
 				return
 			}
 		} else {
 			if token, err = o.extractToken(r, o.cookieSessionToken); err != nil {
-				o.sendError(w, r, fmt.Errorf("no token found: %w", err), 401)
+				o.sendError(w, fmt.Errorf("no token found: %w", err), 401)
 				return
 			}
 		}
@@ -29,30 +29,30 @@ func (o *Oauth) TokenHandle() func(w http.ResponseWriter, r *http.Request) {
 		var sessionToken SessionToken
 		if o.handlers.UpdateToken != nil {
 			if sessionToken, err = o.handlers.UpdateToken(r.Context(), token); err != nil {
-				o.sendError(w, r, fmt.Errorf("update token: %w", err), 401)
+				o.sendError(w, fmt.Errorf("update token: %w", err), 401)
 				return
 			}
 		} else if o.cookieRefreshToken != nil {
 			var tokenInfo TokenInfo
 			if tokenInfo, err = o.exchangeTokenByRefresh(r.Context(), token); err != nil {
-				o.sendError(w, r, fmt.Errorf("request token: %w", err), 401)
+				o.sendError(w, fmt.Errorf("request token: %w", err), 401)
 				return
 			}
 			var verifiedIdToken *oidc.IDToken
 			if verifiedIdToken, err = o.verifyIdToken(r.Context(), tokenInfo.IdToken); err != nil {
-				o.sendError(w, r, fmt.Errorf("validate id token: %w", err), 401)
+				o.sendError(w, fmt.Errorf("validate id token: %w", err), 401)
 				return
 			}
 			var user User
 			if o.handlers.ParseUser != nil {
 				if user, err = o.getUser(r.Context(), tokenInfo.AccessToken); err != nil {
-					o.sendError(w, r, fmt.Errorf("get user: %w", err), 401)
+					o.sendError(w, fmt.Errorf("get user: %w", err), 401)
 					return
 				}
 			}
 			if o.handlers.CreateSession != nil {
 				if sessionToken, err = o.handlers.CreateSession(r.Context(), &tokenInfo, &user, verifiedIdToken); err != nil {
-					o.sendError(w, r, fmt.Errorf("create session: %w", err), 401)
+					o.sendError(w, fmt.Errorf("create session: %w", err), 401)
 					return
 				}
 			} else {

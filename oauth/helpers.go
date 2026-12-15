@@ -116,16 +116,6 @@ func newOauthState(opts oauthStateOptions) (oauthState, string, error) {
 	}, timeKey, nil
 }
 
-type authUrlOptions struct {
-	Url           string
-	Nonce         string
-	CodeChallenge string
-	State         string
-	ClientId      string
-	CallbackUrl   string
-	Scopes        []string
-}
-
 func generateLogoutUrl(baseUrl string, comebackUrl string, tokenId string, clientId string) (string, error) {
 	var logoutUrl *url.URL
 	var err error

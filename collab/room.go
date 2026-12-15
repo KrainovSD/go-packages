@@ -3,11 +3,12 @@ package collab
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/KrainovSD/go-packages/helpers"
+	"github.com/KrainovSD/go-packages/helpers/async"
 	"github.com/coder/websocket"
 	"github.com/reearth/ygo/awareness"
 	"github.com/reearth/ygo/crdt"
@@ -136,7 +137,7 @@ func (r *room) close() {
 		defer r.c.mutexes.unlock(r.name)
 		r.c.rooms.delete(r.name, r)
 		var conns = r.conns.val()
-		helpers.AsyncWork(helpers.GetMaxThreads(), len(conns), func(i int) error {
+		_ = async.Work(context.Background(), runtime.NumCPU(), len(conns), func(ctx context.Context, i int) error {
 			conns[i].close(websocket.StatusGoingAway, "")
 			return nil
 		})

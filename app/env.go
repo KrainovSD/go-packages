@@ -2,10 +2,10 @@ package app
 
 import (
 	"log/slog"
-	"os"
 	"strings"
 
 	"github.com/KrainovSD/go-packages/helpers"
+	"github.com/KrainovSD/go-packages/helpers/env"
 	"github.com/KrainovSD/go-packages/queue"
 )
 
@@ -79,94 +79,90 @@ func NewEnvConfig(prefix string) *EnvConfig {
 }
 
 func NewEnvPulsarConfig(prefix string) *EnvPulsarConfig {
-	var prefixer = newEnvPrefixer(prefix)
+	var prefixer = env.NewPrefixer(prefix)
 	var config = &EnvPulsarConfig{
-		URL: prefixer("PULSAR_URL"),
+		URL: env.ParseString(prefixer("PULSAR_URL")),
 		SecurityOptions: queue.PulsarSecurityOptions{
-			Token:               prefixer("PULSAR_TOKEN"),
-			TokenFile:           prefixer("PULSAR_TOKEN_FILE"),
-			User:                prefixer("PULSAR_USER"),
-			Password:            prefixer("PULSAR_PASSWORD"),
-			TLSLocation:         prefixer("PULSAR_TLS_LOCATION"),
-			TLSKeyLocation:      prefixer("PULSAR_TLS_KEY_LOCATION"),
-			TLSCaLocation:       prefixer("PULSAR_TLS_CA_LOCATION"),
-			TLSAllowInsecure:    helpers.ParseEnvBool(prefixer("PULSAR_TLS_ALLOW_INSECURE")),
-			TLSValidateHostname: helpers.ParseEnvBool(prefixer("PULSAR_TLS_VALIDATE_HOSTNAME")),
+			Token:               env.ParseString(prefixer("PULSAR_TOKEN")),
+			TokenFile:           env.ParseString(prefixer("PULSAR_TOKEN_FILE")),
+			User:                env.ParseString(prefixer("PULSAR_USER")),
+			Password:            env.ParseString(prefixer("PULSAR_PASSWORD")),
+			TLSLocation:         env.ParseString(prefixer("PULSAR_TLS_LOCATION")),
+			TLSKeyLocation:      env.ParseString(prefixer("PULSAR_TLS_KEY_LOCATION")),
+			TLSCaLocation:       env.ParseString(prefixer("PULSAR_TLS_CA_LOCATION")),
+			TLSAllowInsecure:    helpers.FromPtr(env.ParseBool(prefixer("PULSAR_TLS_ALLOW_INSECURE"))),
+			TLSValidateHostname: helpers.FromPtr(env.ParseBool(prefixer("PULSAR_TLS_VALIDATE_HOSTNAME"))),
 		},
 	}
 	return config
 }
 
 func NewEnvKafkaConfig(prefix string) *EnvKafkaConfig {
-	var prefixer = newEnvPrefixer(prefix)
+	var prefixer = env.NewPrefixer(prefix)
 	var config = &EnvKafkaConfig{
-		Servers: helpers.ParseEnvSlice(prefixer("KAFKA_SERVERS")),
+		Servers: env.ParseSlice(prefixer("KAFKA_SERVERS")),
 		SecurityOptions: queue.KafkaSecurityOptions{
-			SecurityProtocol: prefixer("KAFKA_SECURITY_PROTOCOL"),
-			TLSCaLocation:    prefixer("KAFKA_TLS_CA_LOCATION"),
-			TLSLocation:      prefixer("KAFKA_TLS_LOCATION"),
-			TLSKeyLocation:   prefixer("KAFKA_TLS_KEY_LOCATION"),
-			SASLMechanism:    prefixer("KAFKA_SASL_MECHANISM"),
-			SASLKeytabPath:   prefixer("KAFKA_SASL_KEYTAB_PATH"),
-			SASLPrincipal:    prefixer("KAFKA_SASL_PRINCIPAL"),
-			User:             prefixer("KAFKA_USER"),
-			Password:         prefixer("KAFKA_PASSWORD"),
+			SecurityProtocol: env.ParseString(prefixer("KAFKA_SECURITY_PROTOCOL")),
+			TLSCaLocation:    env.ParseString(prefixer("KAFKA_TLS_CA_LOCATION")),
+			TLSLocation:      env.ParseString(prefixer("KAFKA_TLS_LOCATION")),
+			TLSKeyLocation:   env.ParseString(prefixer("KAFKA_TLS_KEY_LOCATION")),
+			SASLMechanism:    env.ParseString(prefixer("KAFKA_SASL_MECHANISM")),
+			SASLKeytabPath:   env.ParseString(prefixer("KAFKA_SASL_KEYTAB_PATH")),
+			SASLPrincipal:    env.ParseString(prefixer("KAFKA_SASL_PRINCIPAL")),
+			User:             env.ParseString(prefixer("KAFKA_USER")),
+			Password:         env.ParseString(prefixer("KAFKA_PASSWORD")),
 		},
 	}
 	return config
 }
 
 func NewEnvRedisConfig(prefix string) *EnvRedisConfig {
-	var prefixer = newEnvPrefixer(prefix)
+	var prefixer = env.NewPrefixer(prefix)
 	var config = &EnvRedisConfig{
-		Addresses: helpers.ParseEnvSlice(prefixer("REDIS_ADDRESSES")),
-		Username:  prefixer("REDIS_USERNAME"),
-		Password:  prefixer("REDIS_PASSWORD"),
-		Mode:      prefixer("REDIS_MODE"),
-		DB:        helpers.IntFromPtr(helpers.ParseEnvInt(prefixer("REDIS_DB"))),
-		Master:    prefixer("REDIS_MASTER"),
+		Addresses: env.ParseSlice(prefixer("REDIS_ADDRESSES")),
+		Username:  env.ParseString(prefixer("REDIS_USERNAME")),
+		Password:  env.ParseString(prefixer("REDIS_PASSWORD")),
+		Mode:      env.ParseString(prefixer("REDIS_MODE")),
+		DB:        helpers.FromPtr(env.ParseInt(prefixer("REDIS_DB"))),
+		Master:    env.ParseString(prefixer("REDIS_MASTER")),
 	}
 	return config
 }
 
 func NewEnvPostgresConfig(prefix string) *EnvPostgresConfig {
-	var prefixer = newEnvPrefixer(prefix)
+	var prefixer = env.NewPrefixer(prefix)
 	var config = &EnvPostgresConfig{
-		Connection: prefixer("POSTGRES_CONNECTION"),
+		Connection: env.ParseString(prefixer("POSTGRES_CONNECTION")),
 	}
 	return config
 }
 
 func NewEnvClickHouseConfig(prefix string) *EnvClickHouseConfig {
-	var prefixer = newEnvPrefixer(prefix)
+	var prefixer = env.NewPrefixer(prefix)
 	var config = &EnvClickHouseConfig{
-		Connection: prefixer("CLICKHOUSE_CONNECTION"),
+		Connection: env.ParseString(prefixer("CLICKHOUSE_CONNECTION")),
 	}
 	return config
 }
 
 func NewEnvMinioConfig(prefix string) *EnvMinioConfig {
-	var prefixer = newEnvPrefixer(prefix)
+	var prefixer = env.NewPrefixer(prefix)
 	var config = &EnvMinioConfig{
-		Address:   prefixer("MINIO_ADDRESS"),
-		AccessKey: prefixer("MINIO_ACCESS_KEY"),
-		SecretKey: prefixer("MINIO_SECRET_KEY"),
-		Location:  prefixer("MINIO_LOCATION"),
-		Secure:    helpers.ParseEnvBool(prefixer("MINIO_SECURE")),
+		Address:   env.ParseString(prefixer("MINIO_ADDRESS")),
+		AccessKey: env.ParseString(prefixer("MINIO_ACCESS_KEY")),
+		SecretKey: env.ParseString(prefixer("MINIO_SECRET_KEY")),
+		Location:  env.ParseString(prefixer("MINIO_LOCATION")),
+		Secure:    helpers.FromPtr(env.ParseBool(prefixer("MINIO_SECURE"))),
 	}
 
 	return config
 }
 
 func NewEnvSystemConfig(prefix string) *EnvSystemConfig {
-	var prefixer = newEnvPrefixer(prefix)
+	var prefixer = env.NewPrefixer(prefix)
 	var config = &EnvSystemConfig{}
-	config.Port = 3000
-	var port = helpers.ParseEnvInt(prefixer("PORT"))
-	if port != nil {
-		config.Port = *port
-	}
-	var logLevel = strings.ToLower(prefixer("LOG_LEVEL"))
+	config.Port = helpers.WithDefaultPtr(env.ParseInt(prefixer("PORT")), 3000)
+	var logLevel = strings.ToLower(env.ParseString(prefixer("LOG_LEVEL")))
 	switch logLevel {
 	case "debug":
 		config.LogLevel = slog.LevelDebug
@@ -180,31 +176,13 @@ func NewEnvSystemConfig(prefix string) *EnvSystemConfig {
 		config.LogLevel = slog.LevelInfo
 
 	}
-	config.LogColor = helpers.ParseEnvBool(prefixer("LOG_COLOR"))
-	config.CompressResponse = helpers.ParseEnvBool(prefixer("COMPRESS_RESPONSE"))
-	var compressLevel = helpers.ParseEnvInt(prefixer("COMPRESS_RESPONSE_LEVEL"))
-	if compressLevel != nil {
-		config.CompressResponseLevel = *compressLevel
-	}
-	var compressMinSize = helpers.ParseEnvInt(prefixer("COMPRESS_RESPONSE_MIN_SIZE"))
-	if compressMinSize != nil {
-		config.CompressResponseMinSize = *compressMinSize
-	}
-	config.OtlpExporterURL = prefixer("OTLP_EXPORTER_URL")
-	config.OtlpExporterProtocol = prefixer("OTLP_PROTOCOL")
-	config.Pprof = helpers.ParseEnvBool(prefixer("PPROF"))
-	var pprofPort = helpers.ParseEnvInt(prefixer("PPROF_PORT"))
-	if pprofPort == nil {
-		config.PprofPort = 9000
-	} else {
-		config.PprofPort = *pprofPort
-	}
-
+	config.LogColor = helpers.FromPtr(env.ParseBool(prefixer("LOG_COLOR")))
+	config.CompressResponse = helpers.FromPtr(env.ParseBool(prefixer("COMPRESS_RESPONSE")))
+	config.CompressResponseLevel = helpers.FromPtr(env.ParseInt(prefixer("COMPRESS_RESPONSE_LEVEL")))
+	config.CompressResponseMinSize = helpers.FromPtr(env.ParseInt(prefixer("COMPRESS_RESPONSE_MIN_SIZE")))
+	config.OtlpExporterURL = env.ParseString(prefixer("OTLP_EXPORTER_URL"))
+	config.OtlpExporterProtocol = env.ParseString(prefixer("OTLP_PROTOCOL"))
+	config.Pprof = helpers.FromPtr(env.ParseBool(prefixer("PPROF")))
+	config.PprofPort = helpers.WithDefaultPtr(env.ParseInt(prefixer("PPROF_PORT")), 9000)
 	return config
-}
-
-func newEnvPrefixer(prefix string) func(name string) string {
-	return func(name string) string {
-		return os.Getenv(prefix + name)
-	}
 }
