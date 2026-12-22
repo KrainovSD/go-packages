@@ -36,7 +36,7 @@ typedef struct {
     double v;
 } opt_double_t;
 
-#define OPTS_KV_MAX 13
+#define OPTS_KV_MAX 16
 #define OPTS_KV_VALUE_MAX 256
 
 typedef struct {

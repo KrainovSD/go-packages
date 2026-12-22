@@ -69,7 +69,7 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 	}
 	var cachePerCF = make([]bool, len(opts.Rocks.ColumnFamilies)+1)
 	for i := range cachePerCF {
-		cachePerCF[i] = opts.Rocks.BlockCacheSize == nil
+		cachePerCF[i] = opts.Rocks.Cache.BlockCacheSize == nil
 		if !cachePerCF[i] && i > 0 {
 			var table = opts.Rocks.ColumnFamilies[i-1].Table
 			cachePerCF[i] = table != nil && table.BlockCacheSize != nil
@@ -80,7 +80,7 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 		db:             db,
 		idMutexes:      keyedmutex.New[uint32](),
 		cachePerCF:     cachePerCF,
-		metricsEnabled: opts.Rocks.StatisticsLevel != nil && *opts.Rocks.StatisticsLevel > 0,
+		metricsEnabled: opts.Rocks.Stats.StatisticsLevel != nil && *opts.Rocks.Stats.StatisticsLevel > 0,
 		arenaSize:      opts.ArenaIntitialSize,
 		arenaTTL:       opts.ArenaTTL,
 	}, nil

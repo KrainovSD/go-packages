@@ -2,13 +2,14 @@
 #include "cf.h"
 #include "rocksdb_vendor/c.h"
 #include <assert.h>
+#include <inttypes.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 struct prefix_state_t {
     size_t offset_bytes;
@@ -112,16 +113,80 @@ create_generic_comparator(uint8_t comparator_type) {
                                      &generic_comparator_name);
 }
 
+static const int cf_default_compression_level = -32767;
+
+static void cf_apply_compression_opts(rocksdb_options_t *opts,
+                                      const compression_opts_t *co) {
+    if (co == NULL) {
+        return;
+    }
+    rocksdb_options_set_compression_options(
+        opts, co->window_bits.has ? co->window_bits.v : -14,
+        co->level.has ? co->level.v : cf_default_compression_level,
+        co->strategy.has ? co->strategy.v : 0,
+        co->max_dict_bytes.has ? co->max_dict_bytes.v : 0);
+    if (co->zstd_max_train_bytes.has) {
+        rocksdb_options_set_compression_options_zstd_max_train_bytes(
+            opts, co->zstd_max_train_bytes.v);
+    }
+    if (co->use_zstd_dict_trainer.has) {
+        rocksdb_options_set_compression_options_use_zstd_dict_trainer(
+            opts, co->use_zstd_dict_trainer.v ? 1 : 0);
+    }
+    if (co->max_dict_buffer_bytes.has) {
+        rocksdb_options_set_compression_options_max_dict_buffer_bytes(
+            opts, co->max_dict_buffer_bytes.v);
+    }
+    if (co->parallel_threads.has) {
+        rocksdb_options_set_compression_options_parallel_threads(
+            opts, co->parallel_threads.v);
+    }
+}
+
+static void
+cf_apply_bottommost_compression(rocksdb_options_t *opts,
+                                const bottommost_compression_opts_t *bo) {
+    if (bo == NULL) {
+        return;
+    }
+    if (bo->compression_type.has) {
+        rocksdb_options_set_bottommost_compression(opts,
+                                                   bo->compression_type.v);
+    }
+    const compression_opts_t *co = bo->opts;
+    if (co == NULL) {
+        return;
+    }
+    int force = bo->force.has && bo->force.v ? 1 : 0;
+    rocksdb_options_set_bottommost_compression_options(
+        opts, co->window_bits.has ? co->window_bits.v : -14,
+        co->level.has ? co->level.v : cf_default_compression_level,
+        co->strategy.has ? co->strategy.v : 0,
+        co->max_dict_bytes.has ? co->max_dict_bytes.v : 0, force);
+    if (co->zstd_max_train_bytes.has) {
+        rocksdb_options_set_bottommost_compression_options_zstd_max_train_bytes(
+            opts, co->zstd_max_train_bytes.v, force);
+    }
+    if (co->use_zstd_dict_trainer.has) {
+        rocksdb_options_set_bottommost_compression_options_use_zstd_dict_trainer(
+            opts, co->use_zstd_dict_trainer.v ? 1 : 0, force);
+    }
+    if (co->max_dict_buffer_bytes.has) {
+        rocksdb_options_set_bottommost_compression_options_max_dict_buffer_bytes(
+            opts, co->max_dict_buffer_bytes.v, force);
+    }
+}
+
 static void cf_apply_opts(rocksdb_options_t *opts, cf_opts_t *cfg) {
     if (cfg == NULL) {
         return;
     }
-    if (cfg->compaction_type.has) {
+    if (cfg->compaction.compaction_type.has) {
         uint64_t memory_budget = 0;
-        if (cfg->memtable_memory_budget.has) {
-            memory_budget = cfg->memtable_memory_budget.v;
+        if (cfg->compaction.memtable_memory_budget.has) {
+            memory_budget = cfg->compaction.memtable_memory_budget.v;
         }
-        switch (cfg->compaction_type.v) {
+        switch (cfg->compaction.compaction_type.v) {
         case rocksdb_level_compaction:
             rocksdb_options_optimize_level_style_compaction(opts,
                                                             memory_budget);
@@ -132,70 +197,64 @@ static void cf_apply_opts(rocksdb_options_t *opts, cf_opts_t *cfg) {
             break;
         }
     }
-    if (cfg->max_background_jobs.has) {
-        rocksdb_options_set_max_background_jobs(opts,
-                                                cfg->max_background_jobs.v);
-    } else {
-        int64_t cpus = sysconf(_SC_NPROCESSORS_ONLN);
-        rocksdb_options_set_max_background_jobs(opts, cpus);
+    if (cfg->memtable.write_buffer_size.has) {
+        rocksdb_options_set_write_buffer_size(
+            opts, cfg->memtable.write_buffer_size.v);
     }
-
-    if (cfg->write_buffer_size.has) {
-        rocksdb_options_set_write_buffer_size(opts, cfg->write_buffer_size.v);
-    }
-    if (cfg->min_write_buffer_number_to_merge.has) {
+    if (cfg->memtable.min_write_buffer_number_to_merge.has) {
         rocksdb_options_set_min_write_buffer_number_to_merge(
-            opts, cfg->min_write_buffer_number_to_merge.v);
+            opts, cfg->memtable.min_write_buffer_number_to_merge.v);
     }
-    if (cfg->max_write_buffer_number.has) {
+    if (cfg->memtable.max_write_buffer_number.has) {
         rocksdb_options_set_max_write_buffer_number(
-            opts, cfg->max_write_buffer_number.v);
+            opts, cfg->memtable.max_write_buffer_number.v);
     }
 
-    if (cfg->target_file_size_base.has) {
-        rocksdb_options_set_target_file_size_base(opts,
-                                                  cfg->target_file_size_base.v);
+    if (cfg->compaction.target_file_size_base.has) {
+        rocksdb_options_set_target_file_size_base(
+            opts, cfg->compaction.target_file_size_base.v);
     }
-    if (cfg->target_file_size_multiplier.has) {
+    if (cfg->compaction.target_file_size_multiplier.has) {
         rocksdb_options_set_target_file_size_multiplier(
-            opts, cfg->target_file_size_multiplier.v);
+            opts, cfg->compaction.target_file_size_multiplier.v);
     }
-    if (cfg->max_bytes_for_level_base.has) {
+    if (cfg->compaction.max_bytes_for_level_base.has) {
         rocksdb_options_set_max_bytes_for_level_base(
-            opts, cfg->max_bytes_for_level_base.v);
+            opts, cfg->compaction.max_bytes_for_level_base.v);
     }
-    if (cfg->max_bytes_for_level_multiplier.has) {
+    if (cfg->compaction.max_bytes_for_level_multiplier.has) {
         rocksdb_options_set_max_bytes_for_level_multiplier(
-            opts, cfg->max_bytes_for_level_multiplier.v);
+            opts, cfg->compaction.max_bytes_for_level_multiplier.v);
     }
-    if (cfg->level_compaction_dynamic_level_bytes.has) {
+    if (cfg->compaction.level_compaction_dynamic_level_bytes.has) {
         rocksdb_options_set_level_compaction_dynamic_level_bytes(
-            opts, cfg->level_compaction_dynamic_level_bytes.v ? 1 : 0);
+            opts,
+            cfg->compaction.level_compaction_dynamic_level_bytes.v ? 1 : 0);
     }
 
-    if (cfg->level0_file_num_compaction_trigger.has) {
+    if (cfg->compaction.level0_file_num_compaction_trigger.has) {
         rocksdb_options_set_level0_file_num_compaction_trigger(
-            opts, cfg->level0_file_num_compaction_trigger.v);
+            opts, cfg->compaction.level0_file_num_compaction_trigger.v);
     }
-    if (cfg->level0_slowdown_writes_trigger.has) {
+    if (cfg->compaction.level0_slowdown_writes_trigger.has) {
         rocksdb_options_set_level0_slowdown_writes_trigger(
-            opts, cfg->level0_slowdown_writes_trigger.v);
+            opts, cfg->compaction.level0_slowdown_writes_trigger.v);
     }
-    if (cfg->level0_stop_writes_trigger.has) {
+    if (cfg->compaction.level0_stop_writes_trigger.has) {
         rocksdb_options_set_level0_stop_writes_trigger(
-            opts, cfg->level0_stop_writes_trigger.v);
+            opts, cfg->compaction.level0_stop_writes_trigger.v);
     }
 
-    if (cfg->compression_levels != NULL && cfg->compression_levels_size > 0) {
-        rocksdb_options_set_compression_per_level(opts, cfg->compression_levels,
-                                                  cfg->compression_levels_size);
-    } else if (cfg->compression.has) {
-        rocksdb_options_set_compression(opts, cfg->compression.v);
+    if (cfg->compression.per_level != NULL &&
+        cfg->compression.per_level_size > 0) {
+        rocksdb_options_set_compression_per_level(
+            opts, cfg->compression.per_level, cfg->compression.per_level_size);
+    } else if (cfg->compression.compression_type.has) {
+        rocksdb_options_set_compression(opts,
+                                        cfg->compression.compression_type.v);
     }
-
-    if (cfg->max_open_files.has) {
-        rocksdb_options_set_max_open_files(opts, cfg->max_open_files.v);
-    }
+    cf_apply_compression_opts(opts, cfg->compression.opts);
+    cf_apply_bottommost_compression(opts, cfg->compression.bottommost);
 
     if (cfg->ttl.has) {
         rocksdb_options_set_ttl(opts, cfg->ttl.v);
@@ -214,10 +273,14 @@ static void cf_set_block_based_table_opts(rocksdb_options_t *opts,
         rocksdb_block_based_options_set_filter_policy(
             table_opts,
             rocksdb_filterpolicy_create_bloom_full(cfg->bloom_bits_per_key.v));
-        if (cfg->bloom_whole_key_filering.has) {
+        if (cfg->bloom_whole_key_filtering.has) {
             rocksdb_block_based_options_set_whole_key_filtering(
-                table_opts, cfg->bloom_whole_key_filering.v ? 1 : 0);
+                table_opts, cfg->bloom_whole_key_filtering.v ? 1 : 0);
         }
+    }
+    if (cfg != NULL && cfg->block_size.has) {
+        rocksdb_block_based_options_set_block_size(table_opts,
+                                                   cfg->block_size.v);
     }
     rocksdb_cache_t *cache = NULL;
     if (cfg != NULL && cfg->block_cache_size.has) {
@@ -237,7 +300,7 @@ static void cf_set_block_based_table_opts(rocksdb_options_t *opts,
 rocksdb_options_t *cf_create(cf_opts_t *cfg, rocksdb_cache_t *shared_cache) {
     rocksdb_options_t *opts = rocksdb_options_create();
     cf_apply_opts(opts, cfg);
-    cf_set_block_based_table_opts(opts, cfg->table_opts, shared_cache);
+    cf_set_block_based_table_opts(opts, cfg->table, shared_cache);
     if (cfg->merge_operator != NULL) {
         rocksdb_options_set_merge_operator(opts, cfg->merge_operator);
     }
@@ -277,8 +340,68 @@ static const char *cf_compression_name(int compression) {
     }
 }
 
+typedef struct {
+    char *buf;
+    size_t buflen;
+    size_t offset;
+} str_writer_t;
+
+static bool str_appendf(str_writer_t *w, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int written =
+        vsnprintf(w->buf + w->offset, w->buflen - w->offset, fmt, args);
+    va_end(args);
+    if (written < 0 || (size_t)written >= w->buflen - w->offset) {
+        return false;
+    }
+    w->offset += (size_t)written;
+    return true;
+}
+
+static bool compression_fields_to_str(const compression_opts_t *co,
+                                      str_writer_t *w) {
+    if (co->window_bits.has &&
+        !str_appendf(w, "window_bits=%d;", co->window_bits.v)) {
+        return false;
+    }
+    if (co->level.has && !str_appendf(w, "level=%d;", co->level.v)) {
+        return false;
+    }
+    if (co->strategy.has && !str_appendf(w, "strategy=%d;", co->strategy.v)) {
+        return false;
+    }
+    if (co->max_dict_bytes.has &&
+        !str_appendf(w, "max_dict_bytes=%d;", co->max_dict_bytes.v)) {
+        return false;
+    }
+    if (co->zstd_max_train_bytes.has &&
+        !str_appendf(w, "zstd_max_train_bytes=%d;",
+                     co->zstd_max_train_bytes.v)) {
+        return false;
+    }
+    if (co->use_zstd_dict_trainer.has &&
+        !str_appendf(w, "use_zstd_dict_trainer=%s;",
+                     co->use_zstd_dict_trainer.v ? "true" : "false")) {
+        return false;
+    }
+    if (co->max_dict_buffer_bytes.has &&
+        !str_appendf(w, "max_dict_buffer_bytes=%" PRIu64 ";",
+                     co->max_dict_buffer_bytes.v)) {
+        return false;
+    }
+    if (co->parallel_threads.has &&
+        !str_appendf(w, "parallel_threads=%d;", co->parallel_threads.v)) {
+        return false;
+    }
+    return true;
+}
+
+static bool compression_opts_to_str(const compression_opts_t *co, char *buf,
+                                    size_t buflen) {}
+
 void cf_set_options(rocksdb_t *db, rocksdb_column_family_handle_t *handle,
-                    cf_opts_t *cfg, char **err) {
+                    cf_mutable_opts_t *cfg, char **err) {
     if (err) {
         *err = NULL;
     }
@@ -286,48 +409,86 @@ void cf_set_options(rocksdb_t *db, rocksdb_column_family_handle_t *handle,
         return;
     }
     opts_kv_t kv = {0};
-    opts_kv_add_size(&kv, "write_buffer_size", cfg->write_buffer_size);
+    opts_kv_add_size(&kv, "write_buffer_size", cfg->memtable.write_buffer_size);
     opts_kv_add_int(&kv, "max_write_buffer_number",
-                    cfg->max_write_buffer_number);
-    opts_kv_add_u64(&kv, "target_file_size_base", cfg->target_file_size_base);
+                    cfg->memtable.max_write_buffer_number);
+    opts_kv_add_u64(&kv, "target_file_size_base",
+                    cfg->compaction.target_file_size_base);
     opts_kv_add_int(&kv, "target_file_size_multiplier",
-                    cfg->target_file_size_multiplier);
+                    cfg->compaction.target_file_size_multiplier);
     opts_kv_add_u64(&kv, "max_bytes_for_level_base",
-                    cfg->max_bytes_for_level_base);
+                    cfg->compaction.max_bytes_for_level_base);
     opts_kv_add_double(&kv, "max_bytes_for_level_multiplier",
-                       cfg->max_bytes_for_level_multiplier);
+                       cfg->compaction.max_bytes_for_level_multiplier);
     opts_kv_add_int(&kv, "level0_file_num_compaction_trigger",
-                    cfg->level0_file_num_compaction_trigger);
+                    cfg->compaction.level0_file_num_compaction_trigger);
     opts_kv_add_int(&kv, "level0_slowdown_writes_trigger",
-                    cfg->level0_slowdown_writes_trigger);
+                    cfg->compaction.level0_slowdown_writes_trigger);
     opts_kv_add_int(&kv, "level0_stop_writes_trigger",
-                    cfg->level0_stop_writes_trigger);
-    if (cfg->compression.has) {
-        const char *name = cf_compression_name(cfg->compression.v);
+                    cfg->compaction.level0_stop_writes_trigger);
+    if (cfg->compression.compression_type.has) {
+        const char *name =
+            cf_compression_name(cfg->compression.compression_type.v);
         if (name == NULL) {
             *err = strdup("unknown compression type");
             return;
         }
         opts_kv_add_str(&kv, "compression", name);
     }
-    if (cfg->compression_levels != NULL && cfg->compression_levels_size > 0) {
+    if (cfg->compression.per_level != NULL &&
+        cfg->compression.per_level_size > 0) {
         char value[OPTS_KV_VALUE_MAX];
-        size_t offset = 0;
-        for (size_t i = 0; i < cfg->compression_levels_size; i++) {
-            const char *name = cf_compression_name(cfg->compression_levels[i]);
+        str_writer_t w = {value, sizeof(value), 0};
+        for (size_t i = 0; i < cfg->compression.per_level_size; i++) {
+            const char *name =
+                cf_compression_name(cfg->compression.per_level[i]);
             if (name == NULL) {
                 *err = strdup("unknown compression type in compression levels");
                 return;
             }
-            int written = snprintf(value + offset, sizeof(value) - offset,
-                                   "%s%s", i > 0 ? ":" : "", name);
-            if (written < 0 || (size_t)written >= sizeof(value) - offset) {
+            if (!str_appendf(&w, "%s%s", i > 0 ? ":" : "", name)) {
                 *err = strdup("compression levels string is too long");
                 return;
             }
-            offset += (size_t)written;
         }
         opts_kv_add_str(&kv, "compression_per_level", value);
+    }
+    if (cfg->compression.opts != NULL) {
+        char value[OPTS_KV_VALUE_MAX];
+        str_writer_t w = {value, sizeof(value), 0};
+        if (!str_appendf(&w, "{") ||
+            !compression_fields_to_str(cfg->compression.opts, &w) ||
+            !str_appendf(&w, "}")) {
+            *err = strdup("compression opts string is too long");
+            return;
+        }
+        opts_kv_add_str(&kv, "compression_opts", value);
+    }
+    if (cfg->compression.bottommost != NULL) {
+        const bottommost_compression_opts_t *bottommost =
+            cfg->compression.bottommost;
+        if (bottommost->compression_type.has) {
+            const char *name =
+                cf_compression_name(bottommost->compression_type.v);
+            if (name == NULL) {
+                *err = strdup("unknown bottommost compression type");
+                return;
+            }
+            opts_kv_add_str(&kv, "bottommost_compression", name);
+        }
+        if (bottommost->opts != NULL) {
+            char value[OPTS_KV_VALUE_MAX];
+            str_writer_t w = {value, sizeof(value), 0};
+            const char *enabled =
+                bottommost->force.has && bottommost->force.v ? "true" : "false";
+            if (!str_appendf(&w, "{") ||
+                !compression_fields_to_str(bottommost->opts, &w) ||
+                !str_appendf(&w, "enabled=%s;}", enabled)) {
+                *err = strdup("bottommost compression opts string is too long");
+                return;
+            }
+            opts_kv_add_str(&kv, "bottommost_compression_opts", value);
+        }
     }
     opts_kv_add_u64(&kv, "ttl", cfg->ttl);
     if (kv.count == 0) {

@@ -12,7 +12,7 @@ import (
 
 func TestMetrics(t *testing.T) {
 	var opts = testDatabaseOptions(t)
-	if opts.Rocks.StatisticsLevel == nil || *opts.Rocks.StatisticsLevel != STATISTICS_LEVEL_EXCEPT_DETAILED_TIMERS {
+	if opts.Rocks.Stats.StatisticsLevel == nil || *opts.Rocks.Stats.StatisticsLevel != STATISTICS_LEVEL_EXCEPT_DETAILED_TIMERS {
 		t.Fatal("statistics level default is not level 3")
 	}
 	var db, err = NewRocksDB(context.Background(), opts)
@@ -78,7 +78,7 @@ func TestMetrics(t *testing.T) {
 
 func TestMetricsDisabled(t *testing.T) {
 	var opts = testDatabaseOptions(t)
-	opts.Rocks.StatisticsLevel = new(STATISTICS_LEVEL_DISABLE_ALL)
+	opts.Rocks.Stats.StatisticsLevel = new(STATISTICS_LEVEL_DISABLE_ALL)
 	var db, err = NewRocksDB(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("new rocksdb: %v", err)
@@ -101,7 +101,7 @@ func TestMetricsDisabled(t *testing.T) {
 
 func TestMetricsInvalidLevel(t *testing.T) {
 	var opts = testDatabaseOptions(t)
-	opts.Rocks.StatisticsLevel = new(StatisticsLevel(6))
+	opts.Rocks.Stats.StatisticsLevel = new(StatisticsLevel(6))
 	var _, err = NewRocksDB(context.Background(), opts)
 	if err == nil {
 		t.Fatal("new rocksdb with level 6: no error")

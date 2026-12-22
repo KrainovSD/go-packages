@@ -13,64 +13,41 @@ static void db_apply_opts(rocksdb_options_t *opts, db_opts_t *cfg) {
     if (cfg == NULL) {
         return;
     }
-    if (cfg->compaction_type.has) {
-        uint64_t memory_budget = 0;
-        if (cfg->memtable_memory_budget.has) {
-            memory_budget = cfg->memtable_memory_budget.v;
-        }
-        switch (cfg->compaction_type.v) {
-        case rocksdb_level_compaction:
-            rocksdb_options_optimize_level_style_compaction(opts,
-                                                            memory_budget);
-            break;
-        case rocksdb_universal_compaction:
-            rocksdb_options_optimize_universal_style_compaction(opts,
-                                                                memory_budget);
-            break;
-        }
-    }
-    if (cfg->max_background_jobs.has) {
-        rocksdb_options_set_max_background_jobs(opts,
-                                                cfg->max_background_jobs.v);
+    if (cfg->maintenance.max_background_jobs.has) {
+        rocksdb_options_set_max_background_jobs(
+            opts, cfg->maintenance.max_background_jobs.v);
     } else {
         int64_t cpus = sysconf(_SC_NPROCESSORS_ONLN);
         rocksdb_options_set_max_background_jobs(opts, cpus);
     }
-    if (cfg->max_total_wal_size.has) {
-        rocksdb_options_set_max_total_wal_size(opts, cfg->max_total_wal_size.v);
+    if (cfg->maintenance.max_total_wal_size.has) {
+        rocksdb_options_set_max_total_wal_size(
+            opts, cfg->maintenance.max_total_wal_size.v);
     }
-    if (cfg->write_buffer_size.has) {
-        rocksdb_options_set_write_buffer_size(opts, cfg->write_buffer_size.v);
-    }
-    if (cfg->avoid_unnecessary_blocking_io.has) {
+    if (cfg->maintenance.avoid_unnecessary_blocking_io.has) {
         rocksdb_options_set_avoid_unnecessary_blocking_io(
-            opts, cfg->avoid_unnecessary_blocking_io.v ? 1 : 0);
+            opts, cfg->maintenance.avoid_unnecessary_blocking_io.v ? 1 : 0);
     }
-
-    if (cfg->keep_log_file_num.has) {
-        rocksdb_options_set_keep_log_file_num(opts, cfg->keep_log_file_num.v);
+    if (cfg->logs.keep_log_file_num.has) {
+        rocksdb_options_set_keep_log_file_num(opts,
+                                              cfg->logs.keep_log_file_num.v);
     }
-    if (cfg->max_log_file_size.has) {
-        rocksdb_options_set_max_log_file_size(opts, cfg->max_log_file_size.v);
+    if (cfg->logs.max_log_file_size.has) {
+        rocksdb_options_set_max_log_file_size(opts,
+                                              cfg->logs.max_log_file_size.v);
     }
-    if (cfg->stats_dump_period_sec.has) {
-        rocksdb_options_set_stats_dump_period_sec(opts,
-                                                  cfg->stats_dump_period_sec.v);
+    if (cfg->maintenance.stats_dump_period_sec.has) {
+        rocksdb_options_set_stats_dump_period_sec(
+            opts, cfg->maintenance.stats_dump_period_sec.v);
     }
-    if (cfg->delete_obsolete_files_period_micros.has) {
+    if (cfg->maintenance.delete_obsolete_files_period_micros.has) {
         rocksdb_options_set_delete_obsolete_files_period_micros(
-            opts, cfg->delete_obsolete_files_period_micros.v);
+            opts, cfg->maintenance.delete_obsolete_files_period_micros.v);
     }
 
-    if (cfg->compression_levels != NULL && cfg->compression_levels_size > 0) {
-        rocksdb_options_set_compression_per_level(opts, cfg->compression_levels,
-                                                  cfg->compression_levels_size);
-    } else if (cfg->compression.has) {
-        rocksdb_options_set_compression(opts, cfg->compression.v);
-    }
-
-    if (cfg->max_open_files.has) {
-        rocksdb_options_set_max_open_files(opts, cfg->max_open_files.v);
+    if (cfg->maintenance.max_open_files.has) {
+        rocksdb_options_set_max_open_files(opts,
+                                           cfg->maintenance.max_open_files.v);
     }
 }
 
@@ -128,8 +105,9 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
         *err = strdup("cf confgs must not be NULL");
         return NULL;
     }
-    if (cfg->statistics_level.has &&
-        (cfg->statistics_level.v < 0 || cfg->statistics_level.v > 5)) {
+    if (cfg->stats.statistics_level.has &&
+        (cfg->stats.statistics_level.v < 0 ||
+         cfg->stats.statistics_level.v > 5)) {
         *err = strdup("statistics level must be in range 0-5");
         return NULL;
     }
@@ -152,8 +130,9 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
         *err = strdup("oom");
         return NULL;
     }
-    if (cfg->block_cache_size.has) {
-        db->shared_cache = rocksdb_cache_create_lru(cfg->block_cache_size.v);
+    if (cfg->cache.block_cache_size.has) {
+        db->shared_cache =
+            rocksdb_cache_create_lru(cfg->cache.block_cache_size.v);
         if (db->shared_cache == NULL) {
             *err = strdup("oom");
             return NULL;
@@ -176,9 +155,10 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
     rocksdb_options_set_create_if_missing(opts, 1);
     rocksdb_options_set_create_missing_column_families(opts, 1);
     db_apply_opts(opts, cfg);
-    if (cfg->statistics_level.has && cfg->statistics_level.v > 0) {
+    if (cfg->stats.statistics_level.has && cfg->stats.statistics_level.v > 0) {
         rocksdb_options_enable_statistics(opts);
-        rocksdb_options_set_statistics_level(opts, cfg->statistics_level.v);
+        rocksdb_options_set_statistics_level(opts,
+                                             cfg->stats.statistics_level.v);
         db->statistics_enabled = 1;
     }
     db->options = opts;
@@ -273,7 +253,7 @@ void db_cf_drop_and_recreate(db_t *db, uint8_t cf_index, char **err) {
     }
 }
 
-void db_set_options(db_t *db, db_opts_t *cfg, char **err) {
+void db_set_options(db_t *db, db_mutable_opts_t *cfg, char **err) {
     db_is_valid(db, err);
     if (*err) {
         return;
@@ -295,7 +275,8 @@ void db_set_options(db_t *db, db_opts_t *cfg, char **err) {
     rocksdb_set_db_options(db->instance, kv.count, kv.keys, kv.values, err);
 }
 
-void db_cf_set_options(db_t *db, uint8_t cf_index, cf_opts_t *cfg, char **err) {
+void db_cf_set_options(db_t *db, uint8_t cf_index, cf_mutable_opts_t *cfg,
+                       char **err) {
     if (err) {
         *err = NULL;
     }

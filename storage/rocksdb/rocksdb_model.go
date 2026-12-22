@@ -49,8 +49,32 @@ type RocksDBOptions struct {
 	Writers        []WriterOptions
 	Readers        []ReaderOptions
 
-	MutableDBOptions
-	ImmutableDBOptions
+	Maintenance MaintenanceOptions
+	Logs        LogsOptions
+	Cache       CacheOptions
+	Stats       StatsOptions
+}
+
+type MaintenanceOptions struct {
+	MaxBackgroundJobs               *int
+	MaxTotalWalSize                 *uint64
+	StatsDumpPeriodSec              *uint32
+	DeleteObsoleteFilesPeriodMicros *uint64
+	MaxOpenFiles                    *int
+	AvoidUnnecessaryBlockingIO      *bool
+}
+
+type LogsOptions struct {
+	KeepLogFileNum *uint64
+	MaxLogFileSize *uint64
+}
+
+type CacheOptions struct {
+	BlockCacheSize *uint64
+}
+
+type StatsOptions struct {
+	StatisticsLevel *StatisticsLevel
 }
 
 type ColumnFamilyOptions struct {
@@ -60,8 +84,65 @@ type ColumnFamilyOptions struct {
 	ComparatorType ComparatorType
 	MergeOperator  unsafe.Pointer
 
-	MutableCFOptions
-	ImmutableCFOptions
+	Memtable    MemtableOptions
+	Compaction  CompactionOptions
+	Compression CompressionSettings
+	Table       *TableOptions
+	TTL         *uint64
+}
+
+type MemtableOptions struct {
+	WriteBufferSize             *uint64
+	MaxWriteBufferNumber        *int
+	MinWriteBufferNumberToMerge *int
+}
+
+type CompactionOptions struct {
+	CompactionType                   *CompactionType
+	MemtableMemoryBudget             *uint64
+	LevelCompactionDynamicLevelBytes *bool
+	TargetFileSizeBase               *uint64
+	TargetFileSizeMultiplier         *int
+	MaxBytesForLevelBase             *uint64
+	MaxBytesForLevelMultiplier       *float64
+	Level0FileNumCompactionTrigger   *int
+	Level0SlowdownWritesTrigger      *int
+	Level0StopWritesTrigger          *int
+}
+
+type CompressionSettings struct {
+	Type       *Compression
+	PerLevel   []Compression
+	Opts       *CompressionOptions
+	Bottommost *BottommostCompressionSettings
+}
+
+func (s CompressionSettings) isEmpty() bool {
+	return s.Type == nil && len(s.PerLevel) == 0 && s.Opts == nil && s.Bottommost == nil
+}
+
+type BottommostCompressionSettings struct {
+	Type    *Compression
+	Enabled *bool
+	Opts    *CompressionOptions
+}
+
+type CompressionOptions struct {
+	WindowBits         *int
+	Level              *int
+	Strategy           *int
+	MaxDictBytes       *int
+	ZstdMaxTrainBytes  *int
+	UseZstdDictTrainer *bool
+	MaxDictBufferBytes *uint64
+	ParallelThreads    *int
+}
+
+type TableOptions struct {
+	BloomBitsPerKey        *float64
+	BloomWholeKeyFiltering *bool
+	BlockCacheSize         *uint64
+	BlockSize              *uint64
 }
 
 type MutableDBOptions struct {
@@ -72,22 +153,19 @@ type MutableDBOptions struct {
 	MaxOpenFiles                    *int
 }
 
-type ImmutableDBOptions struct {
-	CompactionType             *CompactionType
-	MemtableMemoryBudget       *uint64
-	WriteBufferSize            *uint64
-	AvoidUnnecessaryBlockingIO *bool
-	KeepLogFileNum             *uint64
-	MaxLogFileSize             *uint64
-	Compression                *Compression
-	CompressionLevels          []Compression
-	BlockCacheSize             *uint64
-	StatisticsLevel            *StatisticsLevel
+type MutableCFOptions struct {
+	Memtable    MutableMemtableOptions
+	Compaction  MutableCompactionOptions
+	Compression CompressionSettings
+	TTL         *uint64
 }
 
-type MutableCFOptions struct {
-	WriteBufferSize                *uint64
-	MaxWriteBufferNumber           *int
+type MutableMemtableOptions struct {
+	WriteBufferSize      *uint64
+	MaxWriteBufferNumber *int
+}
+
+type MutableCompactionOptions struct {
 	TargetFileSizeBase             *uint64
 	TargetFileSizeMultiplier       *int
 	MaxBytesForLevelBase           *uint64
@@ -95,26 +173,6 @@ type MutableCFOptions struct {
 	Level0FileNumCompactionTrigger *int
 	Level0SlowdownWritesTrigger    *int
 	Level0StopWritesTrigger        *int
-	Compression                    *Compression
-	CompressionLevels              []Compression
-	TTL                            *uint64
-}
-
-type ImmutableCFOptions struct {
-	CompactionType                   *CompactionType
-	MemtableMemoryBudget             *uint64
-	MaxBackgroundJobs                *int
-	MinWriteBufferNumberToMerge      *int
-	LevelCompactionDynamicLevelBytes *bool
-	MaxOpenFiles                     *int
-
-	Table *TableOptions
-}
-
-type TableOptions struct {
-	BloomBitsPerKey        *float64
-	BloomWholeKeyFiltering *bool
-	BlockCacheSize         *uint64
 }
 
 type WriterOptions struct {
@@ -132,40 +190,35 @@ type ReaderOptions struct {
 }
 
 func (opts RocksDBOptions) WithDefaults() *RocksDBOptions {
-	if opts.CompactionType == nil && opts.Compression == nil && len(opts.CompressionLevels) == 0 {
-		opts.CompressionLevels = []Compression{COMPRESSION_NO, COMPRESSION_LZ4, COMPRESSION_ZSTD}
-	}
-	opts.MaxBackgroundJobs = valueOrDefault(opts.MaxBackgroundJobs, runtime.NumCPU())
-	opts.MaxTotalWalSize = valueOrDefault(opts.MaxTotalWalSize, uint64(64<<20))
-	opts.AvoidUnnecessaryBlockingIO = valueOrDefault(opts.AvoidUnnecessaryBlockingIO, true)
-	opts.KeepLogFileNum = valueOrDefault(opts.KeepLogFileNum, uint64(3))
-	opts.MaxLogFileSize = valueOrDefault(opts.MaxLogFileSize, uint64(5<<20))
-	opts.DeleteObsoleteFilesPeriodMicros = valueOrDefault(opts.DeleteObsoleteFilesPeriodMicros, uint64(6*60*60*1_000_000))
-	opts.MaxOpenFiles = valueOrDefault(opts.MaxOpenFiles, 1024)
-	opts.StatisticsLevel = valueOrDefault(opts.StatisticsLevel, STATISTICS_LEVEL_EXCEPT_DETAILED_TIMERS)
+	opts.Maintenance.MaxBackgroundJobs = valueOrDefault(opts.Maintenance.MaxBackgroundJobs, runtime.NumCPU())
+	opts.Maintenance.MaxTotalWalSize = valueOrDefault(opts.Maintenance.MaxTotalWalSize, uint64(64<<20))
+	opts.Maintenance.AvoidUnnecessaryBlockingIO = valueOrDefault(opts.Maintenance.AvoidUnnecessaryBlockingIO, true)
+	opts.Maintenance.DeleteObsoleteFilesPeriodMicros = valueOrDefault(opts.Maintenance.DeleteObsoleteFilesPeriodMicros, uint64(6*60*60*1_000_000))
+	opts.Maintenance.MaxOpenFiles = valueOrDefault(opts.Maintenance.MaxOpenFiles, 1024)
+	opts.Logs.KeepLogFileNum = valueOrDefault(opts.Logs.KeepLogFileNum, uint64(3))
+	opts.Logs.MaxLogFileSize = valueOrDefault(opts.Logs.MaxLogFileSize, uint64(5<<20))
+	opts.Stats.StatisticsLevel = valueOrDefault(opts.Stats.StatisticsLevel, STATISTICS_LEVEL_EXCEPT_DETAILED_TIMERS)
 	if len(opts.ColumnFamilies) > 0 {
-		opts.BlockCacheSize = valueOrDefault(opts.BlockCacheSize, uint64((len(opts.ColumnFamilies)*8)<<20))
+		opts.Cache.BlockCacheSize = valueOrDefault(opts.Cache.BlockCacheSize, uint64((len(opts.ColumnFamilies)*8)<<20))
 	}
 	return &opts
 }
 
 func (opts ColumnFamilyOptions) WithDefaults() ColumnFamilyOptions {
-	if opts.CompactionType == nil && opts.Compression == nil && len(opts.CompressionLevels) == 0 {
-		opts.CompressionLevels = []Compression{COMPRESSION_NO, COMPRESSION_LZ4, COMPRESSION_ZSTD}
+	if opts.Compression.isEmpty() {
+		opts.Compression.PerLevel = []Compression{COMPRESSION_NO, COMPRESSION_LZ4, COMPRESSION_ZSTD}
 	}
-	opts.MaxBackgroundJobs = valueOrDefault(opts.MaxBackgroundJobs, runtime.NumCPU())
-	opts.WriteBufferSize = valueOrDefault(opts.WriteBufferSize, uint64(4<<20))
-	opts.MinWriteBufferNumberToMerge = valueOrDefault(opts.MinWriteBufferNumberToMerge, 2)
-	opts.MaxWriteBufferNumber = valueOrDefault(opts.MaxWriteBufferNumber, 4)
-	opts.TargetFileSizeBase = valueOrDefault(opts.TargetFileSizeBase, uint64(8<<20))
-	opts.TargetFileSizeMultiplier = valueOrDefault(opts.TargetFileSizeMultiplier, 1)
-	opts.MaxBytesForLevelBase = valueOrDefault(opts.MaxBytesForLevelBase, uint64(64<<20))
-	opts.MaxBytesForLevelMultiplier = valueOrDefault(opts.MaxBytesForLevelMultiplier, 10.0)
-	opts.LevelCompactionDynamicLevelBytes = valueOrDefault(opts.LevelCompactionDynamicLevelBytes, true)
-	opts.Level0FileNumCompactionTrigger = valueOrDefault(opts.Level0FileNumCompactionTrigger, 4)
-	opts.Level0SlowdownWritesTrigger = valueOrDefault(opts.Level0SlowdownWritesTrigger, 20)
-	opts.Level0StopWritesTrigger = valueOrDefault(opts.Level0StopWritesTrigger, 36)
-	opts.MaxOpenFiles = valueOrDefault(opts.MaxOpenFiles, -1)
+	opts.Memtable.WriteBufferSize = valueOrDefault(opts.Memtable.WriteBufferSize, uint64(4<<20))
+	opts.Memtable.MinWriteBufferNumberToMerge = valueOrDefault(opts.Memtable.MinWriteBufferNumberToMerge, 2)
+	opts.Memtable.MaxWriteBufferNumber = valueOrDefault(opts.Memtable.MaxWriteBufferNumber, 4)
+	opts.Compaction.TargetFileSizeBase = valueOrDefault(opts.Compaction.TargetFileSizeBase, uint64(8<<20))
+	opts.Compaction.TargetFileSizeMultiplier = valueOrDefault(opts.Compaction.TargetFileSizeMultiplier, 1)
+	opts.Compaction.MaxBytesForLevelBase = valueOrDefault(opts.Compaction.MaxBytesForLevelBase, uint64(64<<20))
+	opts.Compaction.MaxBytesForLevelMultiplier = valueOrDefault(opts.Compaction.MaxBytesForLevelMultiplier, 10.0)
+	opts.Compaction.LevelCompactionDynamicLevelBytes = valueOrDefault(opts.Compaction.LevelCompactionDynamicLevelBytes, true)
+	opts.Compaction.Level0FileNumCompactionTrigger = valueOrDefault(opts.Compaction.Level0FileNumCompactionTrigger, 4)
+	opts.Compaction.Level0SlowdownWritesTrigger = valueOrDefault(opts.Compaction.Level0SlowdownWritesTrigger, 20)
+	opts.Compaction.Level0StopWritesTrigger = valueOrDefault(opts.Compaction.Level0StopWritesTrigger, 36)
 	var table TableOptions
 	if opts.Table != nil {
 		table = *opts.Table

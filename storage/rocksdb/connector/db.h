@@ -22,6 +22,36 @@ typedef struct {
 } db_write_opts_t;
 
 typedef struct {
+    opt_int_t max_background_jobs;
+    opt_u64_t max_total_wal_size;
+    opt_unsigned_t stats_dump_period_sec;
+    opt_u64_t delete_obsolete_files_period_micros;
+    opt_int_t max_open_files;
+    opt_bool_t avoid_unnecessary_blocking_io;
+} db_maintenance_opts_t;
+
+typedef struct {
+    opt_size_t keep_log_file_num;
+    opt_size_t max_log_file_size;
+} db_logs_opts_t;
+
+typedef struct {
+    opt_size_t block_cache_size;
+} db_cache_opts_t;
+
+typedef struct {
+    opt_int_t statistics_level;
+} db_stats_opts_t;
+
+typedef struct {
+    opt_int_t max_background_jobs;
+    opt_u64_t max_total_wal_size;
+    opt_unsigned_t stats_dump_period_sec;
+    opt_u64_t delete_obsolete_files_period_micros;
+    opt_int_t max_open_files;
+} db_mutable_opts_t;
+
+typedef struct {
     cf_opts_t **cf_opts;
     size_t cf_count;
 
@@ -30,24 +60,10 @@ typedef struct {
     db_read_opts_t **reader_opts;
     size_t reader_count;
 
-    opt_int_t compaction_type;
-    opt_u64_t memtable_memory_budget;
-    opt_int_t max_background_jobs;
-    opt_u64_t max_total_wal_size;
-    opt_size_t write_buffer_size;
-    opt_bool_t avoid_unnecessary_blocking_io;
-
-    opt_size_t keep_log_file_num;
-    opt_size_t max_log_file_size;
-    opt_unsigned_t stats_dump_period_sec;
-    opt_u64_t delete_obsolete_files_period_micros;
-
-    opt_int_t compression;
-    const int *compression_levels;
-    size_t compression_levels_size;
-    opt_int_t max_open_files;
-    opt_size_t block_cache_size;
-    opt_int_t statistics_level;
+    db_maintenance_opts_t maintenance;
+    db_logs_opts_t logs;
+    db_cache_opts_t cache;
+    db_stats_opts_t stats;
 } db_opts_t;
 
 typedef struct {
@@ -71,9 +87,10 @@ void db_close(db_t *db);
 
 void db_cf_drop_and_recreate(db_t *db, uint8_t cf_index, char **err);
 
-void db_set_options(db_t *db, db_opts_t *cfg, char **err);
+void db_set_options(db_t *db, db_mutable_opts_t *cfg, char **err);
 
-void db_cf_set_options(db_t *db, uint8_t cf_index, cf_opts_t *cfg, char **err);
+void db_cf_set_options(db_t *db, uint8_t cf_index, cf_mutable_opts_t *cfg,
+                       char **err);
 
 void db_is_valid(db_t *db, char **err);
 

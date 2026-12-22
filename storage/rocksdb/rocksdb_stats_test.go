@@ -85,7 +85,7 @@ const (
 
 func TestStatsMemoryUsageAllShared(t *testing.T) {
 	var opts = testDatabaseOptions(t)
-	opts.Rocks.BlockCacheSize = new(uint64(statsSharedCacheSize))
+	opts.Rocks.Cache.BlockCacheSize = new(uint64(statsSharedCacheSize))
 	var stats = reopenWithStats(t, opts)
 	checkMemoryUsage(t, stats)
 	var usage uint64
@@ -110,7 +110,7 @@ func TestStatsMemoryUsageAllShared(t *testing.T) {
 
 func TestStatsMemoryUsageMixed(t *testing.T) {
 	var opts = testDatabaseOptions(t)
-	opts.Rocks.BlockCacheSize = new(uint64(statsSharedCacheSize))
+	opts.Rocks.Cache.BlockCacheSize = new(uint64(statsSharedCacheSize))
 	opts.Rocks.ColumnFamilies[3].Table.BlockCacheSize = new(uint64(statsOwnCacheSize))
 	var stats = reopenWithStats(t, opts)
 	checkMemoryUsage(t, stats)
@@ -141,7 +141,7 @@ func TestStatsMemoryUsageMixed(t *testing.T) {
 
 func TestStatsMemoryUsageAllOwn(t *testing.T) {
 	var opts = testDatabaseOptions(t)
-	opts.Rocks.BlockCacheSize = nil
+	opts.Rocks.Cache.BlockCacheSize = nil
 	for i := range opts.Rocks.ColumnFamilies {
 		opts.Rocks.ColumnFamilies[i].Table.BlockCacheSize = new(uint64(statsOwnCacheSize))
 	}

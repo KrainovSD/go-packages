@@ -513,39 +513,43 @@ func TestSetCFOptions(t *testing.T) {
 	var db = testDatabase(t)
 	var err error
 	if err = db.SetCFOptions(3, MutableCFOptions{
-		WriteBufferSize:                new(uint64(8 << 20)),
-		MaxWriteBufferNumber:           new(6),
-		TargetFileSizeBase:             new(uint64(16 << 20)),
-		TargetFileSizeMultiplier:       new(2),
-		MaxBytesForLevelBase:           new(uint64(128 << 20)),
-		MaxBytesForLevelMultiplier:     new(12.5),
-		Level0FileNumCompactionTrigger: new(8),
-		Level0SlowdownWritesTrigger:    new(24),
-		Level0StopWritesTrigger:        new(48),
-		Compression:                    new(COMPRESSION_ZSTD),
-		TTL:                            new(uint64(86400)),
+		Memtable: MutableMemtableOptions{
+			WriteBufferSize:      new(uint64(8 << 20)),
+			MaxWriteBufferNumber: new(6),
+		},
+		Compaction: MutableCompactionOptions{
+			TargetFileSizeBase:             new(uint64(16 << 20)),
+			TargetFileSizeMultiplier:       new(2),
+			MaxBytesForLevelBase:           new(uint64(128 << 20)),
+			MaxBytesForLevelMultiplier:     new(12.5),
+			Level0FileNumCompactionTrigger: new(8),
+			Level0SlowdownWritesTrigger:    new(24),
+			Level0StopWritesTrigger:        new(48),
+		},
+		Compression: CompressionSettings{Type: new(COMPRESSION_ZSTD)},
+		TTL:         new(uint64(86400)),
 	}); err != nil {
 		t.Fatalf("set cf options: %v", err)
 	}
 	if err = db.SetCFOptions(4, MutableCFOptions{
-		CompressionLevels: []Compression{COMPRESSION_NO, COMPRESSION_LZ4, COMPRESSION_ZSTD},
+		Compression: CompressionSettings{PerLevel: []Compression{COMPRESSION_NO, COMPRESSION_LZ4, COMPRESSION_ZSTD}},
 	}); err != nil {
 		t.Fatalf("set cf compression levels: %v", err)
 	}
 	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
 		t.Fatalf("write after set cf options: %v", err)
 	}
-	if err = db.SetCFOptions(200, MutableCFOptions{Compression: new(COMPRESSION_LZ4)}); err == nil {
+	if err = db.SetCFOptions(200, MutableCFOptions{Compression: CompressionSettings{Type: new(COMPRESSION_LZ4)}}); err == nil {
 		t.Fatal("set cf options out of range: expected error, got nil")
 	}
-	if err = db.SetCFOptions(3, MutableCFOptions{Compression: new(Compression(99))}); err == nil {
+	if err = db.SetCFOptions(3, MutableCFOptions{Compression: CompressionSettings{Type: new(Compression(99))}}); err == nil {
 		t.Fatal("set cf options unknown compression: expected error, got nil")
 	}
 }
 
 func TestSetCFOptionsCompressionChange(t *testing.T) {
 	var opts = testDatabaseOptions(t)
-	opts.Rocks.ColumnFamilies[3].CompressionLevels = []Compression{
+	opts.Rocks.ColumnFamilies[3].Compression.PerLevel = []Compression{
 		COMPRESSION_LZ4, COMPRESSION_LZ4, COMPRESSION_LZ4,
 	}
 	var db, err = NewRocksDB(context.Background(), opts)
@@ -570,8 +574,10 @@ func TestSetCFOptionsCompressionChange(t *testing.T) {
 	}
 	single.Close()
 	if err = db.SetCFOptions(3, MutableCFOptions{
-		Compression:       new(COMPRESSION_ZSTD),
-		CompressionLevels: []Compression{COMPRESSION_ZSTD, COMPRESSION_ZSTD, COMPRESSION_ZSTD},
+		Compression: CompressionSettings{
+			Type:     new(COMPRESSION_ZSTD),
+			PerLevel: []Compression{COMPRESSION_ZSTD, COMPRESSION_ZSTD, COMPRESSION_ZSTD},
+		},
 	}); err != nil {
 		t.Fatalf("set cf compression: %v", err)
 	}
@@ -595,6 +601,27 @@ func TestSetCFOptionsCompressionChange(t *testing.T) {
 		}
 		single.Close()
 	}
+}
+
+func TestTableBlockSize(t *testing.T) {
+	var opts = testDatabaseOptions(t)
+	opts.Rocks.ColumnFamilies[3].Table.BlockSize = new(uint64(16 << 10))
+	var db, err = NewRocksDB(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("new rocksdb with block size: %v", err)
+	}
+	t.Cleanup(db.Close)
+	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	var single *SingleData
+	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got := single.Read(); !bytes.Equal(got, []byte("v1")) {
+		t.Fatalf("k1 = %q, want %q", got, "v1")
+	}
+	single.Close()
 }
 
 func TestSetCFOptionsAppliedViaStats(t *testing.T) {
@@ -622,7 +649,9 @@ func TestSetCFOptionsAppliedViaStats(t *testing.T) {
 		t.Fatalf("num files at levels = %d, want 0 with default 4MB write buffer", files)
 	}
 
-	if err = db.SetCFOptions(3, MutableCFOptions{WriteBufferSize: new(uint64(64 << 10))}); err != nil {
+	if err = db.SetCFOptions(3, MutableCFOptions{
+		Memtable: MutableMemtableOptions{WriteBufferSize: new(uint64(64 << 10))},
+	}); err != nil {
 		t.Fatalf("set cf write buffer size: %v", err)
 	}
 	for i := range 64 {
