@@ -3,6 +3,7 @@
 #include "arena.h"
 #include "db.h"
 #include "rocksdb_vendor/c.h"
+#include <endian.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +49,32 @@ void db_read(db_t *db, uint8_t cf_index, uint8_t reader_index, const char *key,
     return;
 }
 
+static bool key_in_prefix(const char *key, size_t key_len, const char *target,
+                          size_t target_len, size_t prefix_len,
+                          size_t prefix_offset) {
+    if (key_len < prefix_offset + prefix_len ||
+        target_len < prefix_offset + prefix_len) {
+        return false;
+    }
+    return memcmp(key + prefix_offset, target + prefix_offset, prefix_len) == 0;
+}
+
+static int cf_key_cmp(uint8_t type, const char *a, size_t a_len, const char *b,
+                      size_t b_len) {
+    if (type == CF_COMPARATOR_U64_LE && a_len == sizeof(uint64_t) &&
+        b_len == sizeof(uint64_t)) {
+        uint64_t x = le64toh(*(const uint64_t *)a);
+        uint64_t y = le64toh(*(const uint64_t *)b);
+        return x < y ? -1 : x > y ? 1 : 0;
+    }
+    size_t n = a_len < b_len ? a_len : b_len;
+    int c = memcmp(a, b, n);
+    if (c != 0) {
+        return c;
+    }
+    return a_len < b_len ? -1 : a_len > b_len ? 1 : 0;
+}
+
 void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
                  char **err) {
     db_is_valid(db, err);
@@ -72,33 +99,125 @@ void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
     }
     rocksdb_readoptions_t *reader = db->read_options[opts->reader_index];
     rocksdb_column_family_handle_t *cf_handle = db->cf_handles[opts->cf_index];
-    uint8_t prefix = rocksdb_readoptions_get_prefix_same_as_start(reader);
+    uint8_t prefix_reader =
+        rocksdb_readoptions_get_prefix_same_as_start(reader);
+    bool with_prefix = opts->prefix != NULL && opts->prefix_len > 0;
+    bool seek_by_prefix_bloom =
+        rocksdb_readoptions_get_total_order_seek(reader) == 0 &&
+        db->cf_prefix_lens[opts->cf_index] > 0;
+    bool can_seek = with_prefix || !seek_by_prefix_bloom;
     rocksdb_iterator_t *iter =
         rocksdb_create_iterator_cf(db->instance, reader, cf_handle);
     if (!iter) {
         *err = strdup("create iterator");
         return;
     }
-    if (prefix && opts->prefix != NULL) {
-        rocksdb_iter_seek(iter, opts->prefix, opts->prefix_len);
-    } else if (!opts->reverse) {
-        rocksdb_iter_seek_to_first(iter);
-    } else {
-        rocksdb_iter_seek_to_last(iter);
-    }
     uint64_t offset = opts->offset;
     char *cursor = opts->cursor;
     size_t cursor_len = opts->cursor_len;
+    bool with_cursor = cursor != NULL && cursor_len > 0;
     bool keys = opts->keys;
     uint64_t limit = opts->limit;
+    char *seek_target = opts->prefix;
+    size_t seek_target_len = opts->prefix_len;
+    if (cursor != NULL && cursor_len > 0) {
+        seek_target = cursor;
+        seek_target_len = cursor_len;
+    }
+    if (can_seek) {
+        if (seek_target != NULL && seek_target_len > 0) {
+            if (opts->reverse) {
+                rocksdb_iter_seek_for_prev(iter, seek_target, seek_target_len);
+            } else {
+                rocksdb_iter_seek(iter, seek_target, seek_target_len);
+            }
+        } else {
+            if (opts->reverse) {
+                rocksdb_iter_seek_to_last(iter);
+            } else {
+                rocksdb_iter_seek_to_first(iter);
+            }
+        }
+        if (with_cursor) {
+            size_t key_len;
+            const char *key = NULL;
+            if (rocksdb_iter_valid(iter)) {
+                key = rocksdb_iter_key(iter, &key_len);
+            }
+            if (key == NULL || key_len != cursor_len ||
+                memcmp(key, cursor, key_len) != 0) {
+                rocksdb_iter_get_error(iter, err);
+                if (*err == NULL) {
+                    *err = strdup("cursor key not found");
+                }
+                rocksdb_iter_destroy(iter);
+                return;
+            }
+            if (opts->reverse) {
+                rocksdb_iter_prev(iter);
+            } else {
+                rocksdb_iter_next(iter);
+            }
+        }
+    } else {
+        if (opts->reverse) {
+            rocksdb_iter_seek_to_last(iter);
+        } else {
+            rocksdb_iter_seek_to_first(iter);
+        }
+        if (seek_target != NULL && seek_target_len > 0) {
+            bool cursor_found = false;
+            while (rocksdb_iter_valid(iter)) {
+                size_t key_len;
+                const char *key = rocksdb_iter_key(iter, &key_len);
+                if (with_cursor) {
+                    if (key_len == cursor_len &&
+                        memcmp(key, cursor, cursor_len) == 0) {
+                        cursor_found = true;
+                        if (opts->reverse) {
+                            rocksdb_iter_prev(iter);
+                        } else {
+                            rocksdb_iter_next(iter);
+                        }
+                        break;
+                    }
+                } else {
+                    int c = cf_key_cmp(db->cf_comparators[opts->cf_index], key,
+                                       key_len, seek_target, seek_target_len);
+                    if ((opts->reverse && c <= 0) ||
+                        (!opts->reverse && c >= 0)) {
+                        break;
+                    }
+                }
+                if (opts->reverse) {
+                    rocksdb_iter_prev(iter);
+                } else {
+                    rocksdb_iter_next(iter);
+                }
+            }
+            if (with_cursor && !cursor_found) {
+                rocksdb_iter_get_error(iter, err);
+                if (*err == NULL) {
+                    *err = strdup("cursor key not found");
+                }
+                rocksdb_iter_destroy(iter);
+                return;
+            }
+        }
+    }
+    bool with_window =
+        with_prefix && !prefix_reader &&
+        opts->prefix_len >= db->cf_prefix_offsets[opts->cf_index] +
+                                db->cf_prefix_lens[opts->cf_index];
     while (rocksdb_iter_valid(iter)) {
-        if (cursor != NULL) {
+        if (with_window) {
             size_t key_len;
             const char *key = rocksdb_iter_key(iter, &key_len);
-            if (key_len == cursor_len && memcmp(key, cursor, key_len) == 0) {
-                cursor = NULL;
+            if (!key_in_prefix(key, key_len, opts->prefix, opts->prefix_len,
+                               db->cf_prefix_lens[opts->cf_index],
+                               db->cf_prefix_offsets[opts->cf_index])) {
+                break;
             }
-            goto NEXT_ITERATION;
         }
         if (offset > 0) {
             offset--;

@@ -23,7 +23,7 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/KrainovSD/go-packages/helpers/keyed_mutex"
+	keyedmutex "github.com/KrainovSD/go-packages/helpers/keyed_mutex"
 )
 
 type DB struct {
@@ -40,6 +40,9 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 	var err error
 	if err = opts.validate(); err != nil {
 		return nil, fmt.Errorf("options validate: %w", err)
+	}
+	if err = runLegacyMigrations(opts.Path, opts.Rocks); err != nil {
+		return nil, fmt.Errorf("legacy cf migration: %w", err)
 	}
 	var arenaCount = runtime.NumCPU() * 3
 	var arenaChan = make(chan *Arena, arenaCount)
@@ -60,10 +63,12 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 	var db = C.db_open(cpath, opts.Rocks.toC(arena), &cErr.p)
 	arena.reset()
 	arenaChan <- arena
-	if err = cErr.Error(); err != nil {
-		C.db_close(db)
+	if err = cErr.Error(); err != nil || db == nil {
 		for range cap(arenaChan) {
 			(<-arenaChan).destroy()
+		}
+		if err == nil {
+			err = fmt.Errorf("rocksdb open failed")
 		}
 		return nil, fmt.Errorf("open db: %w", err)
 	}
@@ -236,6 +241,42 @@ func (db *DB) WriteBatch(writer uint8, opts []WriteBatchOptions) error {
 	arena.reset()
 	db.arenaChan <- arena
 	return err
+}
+
+func (db *DB) FlushWAL() error {
+	var cErr CError
+	C.db_flush_wal(db.db, &cErr.p)
+	var err = cErr.Error()
+	if err != nil {
+		return fmt.Errorf("flush wal: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) FlushCF(cf uint8, opts *FlushOptions) error {
+	var arena = <-db.arenaChan
+	var cErr CError
+	C.db_cf_flush(db.db, C.uint8_t(cf), opts.toC(arena), &cErr.p)
+	var err = cErr.Error()
+	arena.reset()
+	db.arenaChan <- arena
+	if err != nil {
+		return fmt.Errorf("flush cf %d: %w", cf, err)
+	}
+	return nil
+}
+
+func (db *DB) FlushAll(opts *FlushOptions) error {
+	var arena = <-db.arenaChan
+	var cErr CError
+	C.db_flush(db.db, opts.toC(arena), &cErr.p)
+	var err = cErr.Error()
+	arena.reset()
+	db.arenaChan <- arena
+	if err != nil {
+		return fmt.Errorf("flush all: %w", err)
+	}
+	return nil
 }
 
 func (db *DB) writeBatch(writer uint8, opts []WriteBatchOptions, arena *Arena) error {

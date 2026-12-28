@@ -5,11 +5,20 @@ package rocksdb
 /*
 #cgo CFLAGS: -I./connector
 #include "db.h"
+#include "merge_test.h"
 #include <stdlib.h>
 #include <string.h>
+
+static void *concat_merge_factory(void) {
+	return (void *)cf_concat_merge_create;
+}
 */
 import "C"
 import "unsafe"
+
+func concatMergeFactory() unsafe.Pointer {
+	return unsafe.Pointer(C.concat_merge_factory())
+}
 
 func (o *RocksDBOptions) toC(arena *Arena) *C.db_opts_t {
 	if o == nil {
@@ -80,7 +89,7 @@ func (o *ColumnFamilyOptions) toC(arena *Arena) *C.cf_opts_t {
 		prefix_len:      C.size_t(o.PrefixLen),
 		prefix_offset:   C.size_t(o.PrefixOffset),
 		comparator_type: C.uint8_t(o.ComparatorType),
-		merge_operator:  (*C.rocksdb_mergeoperator_t)(o.MergeOperator),
+		merge_factory:   o.MergeFactory,
 		memtable:        o.Memtable.toC(),
 		compaction:      o.Compaction.toC(),
 		compression:     o.Compression.toC(arena),
@@ -216,6 +225,15 @@ func (o *ReaderOptions) toC(arena *Arena) *C.db_read_opts_t {
 		verify_checksums:     optBool(o.VerifyChecksums),
 		total_order_seek:     optBool(o.TotalOrderSeek),
 		prefix_same_as_start: optBool(o.PrefixSameAsStart),
+	}
+	return cOpts
+}
+
+func (o *FlushOptions) toC(arena *Arena) *C.db_flush_opts_t {
+	var cOpts = (*C.db_flush_opts_t)(arena.alloc(unsafe.Sizeof(C.db_flush_opts_t{}), unsafe.Alignof(C.db_flush_opts_t{})))
+	*cOpts = C.db_flush_opts_t{
+		wait:              optBool(o.Wait),
+		allow_write_stall: optBool(o.AllowWriteStall),
 	}
 	return cOpts
 }

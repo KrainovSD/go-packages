@@ -44,6 +44,11 @@ typedef struct {
 } db_stats_opts_t;
 
 typedef struct {
+    opt_bool_t wait;
+    opt_bool_t allow_write_stall;
+} db_flush_opts_t;
+
+typedef struct {
     opt_int_t max_background_jobs;
     opt_u64_t max_total_wal_size;
     opt_unsigned_t stats_dump_period_sec;
@@ -70,6 +75,9 @@ typedef struct {
     rocksdb_column_family_handle_t **cf_handles;
     const char **cf_names;
     rocksdb_options_t **cf_options;
+    size_t *cf_prefix_lens;
+    size_t *cf_prefix_offsets;
+    uint8_t *cf_comparators;
     size_t cf_count;
     rocksdb_readoptions_t **read_options;
     size_t reader_count;
@@ -83,6 +91,8 @@ typedef struct {
 
 db_t *db_open(const char *path, db_opts_t *cfg, char **err);
 
+void db_apply_opts(rocksdb_options_t *opts, db_opts_t *cfg);
+
 void db_close(db_t *db);
 
 void db_cf_drop_and_recreate(db_t *db, uint8_t cf_index, char **err);
@@ -91,6 +101,12 @@ void db_set_options(db_t *db, db_mutable_opts_t *cfg, char **err);
 
 void db_cf_set_options(db_t *db, uint8_t cf_index, cf_mutable_opts_t *cfg,
                        char **err);
+
+void db_flush_wal(db_t *db, char **err);
+
+void db_cf_flush(db_t *db, uint8_t cf_index, db_flush_opts_t *cfg, char **err);
+
+void db_flush(db_t *db, db_flush_opts_t *cfg, char **err);
 
 void db_is_valid(db_t *db, char **err);
 

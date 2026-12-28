@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -919,9 +920,77 @@ func TestReadAllCursorReverse(t *testing.T) {
 		[][]byte{[]byte("k2"), []byte("k1")},
 		[][]byte{[]byte("v2"), []byte("v1")})
 
-	keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("zz")})
-	if len(keys) != 0 || len(values) != 0 {
-		t.Fatalf("reverse with missing cursor: got %q / %q, want empty", keys, values)
+	var data, err = db.ReadAll(&ReadOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("zz")})
+	if err == nil {
+		data.Close()
+		t.Fatalf("reverse with missing cursor: want error, got data")
+	}
+	if !strings.Contains(err.Error(), "cursor key not found") {
+		t.Fatalf("reverse with missing cursor: err = %v, want cursor key not found", err)
+	}
+}
+
+func TestReadAllPrefixWindow(t *testing.T) {
+	var db = testDatabase(t)
+	var batch = []WriteBatchOptions{
+		{CF: 6, Operation: OPERATION_PUT, Key: []byte("aa1"), Value: []byte("v1")},
+		{CF: 6, Operation: OPERATION_PUT, Key: []byte("aa2"), Value: []byte("v2")},
+		{CF: 6, Operation: OPERATION_PUT, Key: []byte("aa9"), Value: []byte("v9")},
+		{CF: 6, Operation: OPERATION_PUT, Key: []byte("ab"), Value: []byte("vab")},
+		{CF: 6, Operation: OPERATION_PUT, Key: []byte("bb1"), Value: []byte("vb")},
+		{CF: 6, Operation: OPERATION_PUT, Key: []byte("\xff\xffz"), Value: []byte("vz")},
+		{CF: 7, Operation: OPERATION_PUT, Key: u64le(0x0000000100000001), Value: []byte("u1")},
+		{CF: 7, Operation: OPERATION_PUT, Key: u64le(0x0000000100000002), Value: []byte("u2")},
+		{CF: 7, Operation: OPERATION_PUT, Key: u64le(0x00000001ffffffff), Value: []byte("umax")},
+		{CF: 7, Operation: OPERATION_PUT, Key: u64le(0x0000000200000001), Value: []byte("uother")},
+	}
+	var err error
+	if err = db.WriteBatch(0, batch); err != nil {
+		t.Fatalf("seed prefix window: %v", err)
+	}
+	var keys, values [][]byte
+	for _, reader := range []uint8{0, 1} {
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa")})
+		assertKV(t, keys, values,
+			[][]byte{[]byte("aa1"), []byte("aa2"), []byte("aa9")},
+			[][]byte{[]byte("v1"), []byte("v2"), []byte("v9")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa9")})
+		assertKV(t, keys, values,
+			[][]byte{[]byte("aa9"), []byte("aa2"), []byte("aa1")},
+			[][]byte{[]byte("v9"), []byte("v2"), []byte("v1")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa2xyz")})
+		assertKV(t, keys, values, [][]byte{[]byte("aa9")}, [][]byte{[]byte("v9")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("\xff\xffz")})
+		assertKV(t, keys, values, [][]byte{[]byte("\xff\xffz")}, [][]byte{[]byte("vz")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa\xff\xff\xff")})
+		assertKV(t, keys, values,
+			[][]byte{[]byte("aa9"), []byte("aa2"), []byte("aa1")},
+			[][]byte{[]byte("v9"), []byte("v2"), []byte("v1")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("ac")})
+		if len(keys) != 0 || len(values) != 0 {
+			t.Fatalf("empty window: got %q / %q, want empty", keys, values)
+		}
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("a")})
+		assertKV(t, keys, values,
+			[][]byte{[]byte("aa1"), []byte("aa2"), []byte("aa9"), []byte("ab"), []byte("bb1"), []byte("\xff\xffz")},
+			[][]byte{[]byte("v1"), []byte("v2"), []byte("v9"), []byte("vab"), []byte("vb"), []byte("vz")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa1"), Cursor: []byte("aa1")})
+		assertKV(t, keys, values, [][]byte{[]byte("aa2"), []byte("aa9")}, [][]byte{[]byte("v2"), []byte("v9")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa9"), Cursor: []byte("aa9")})
+		assertKV(t, keys, values, [][]byte{[]byte("aa2"), []byte("aa1")}, [][]byte{[]byte("v2"), []byte("v1")})
+	}
+
+	var u64Prefix = u64le(0x0000000100000001)
+	var u64Top = u64le(0x00000001ffffffff)
+	for _, reader := range []uint8{0, 1} {
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 7, Reader: reader, ReturnKeys: true, Prefix: u64Prefix})
+		assertKV(t, keys, values,
+			[][]byte{u64le(0x0000000100000001), u64le(0x0000000100000002), u64le(0x00000001ffffffff)},
+			[][]byte{[]byte("u1"), []byte("u2"), []byte("umax")})
+		keys, values = readAllKV(t, db, &ReadOptions{CF: 7, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: u64Top})
+		assertKV(t, keys, values,
+			[][]byte{u64le(0x00000001ffffffff), u64le(0x0000000100000002), u64le(0x0000000100000001)},
+			[][]byte{[]byte("umax"), []byte("u2"), []byte("u1")})
 	}
 }
 
@@ -981,6 +1050,8 @@ func testDatabaseOptions(t *testing.T) DatabaseOptions {
 				ColumnFamilyOptions{Name: "tests1"}.WithDefaults(),
 				ColumnFamilyOptions{Name: "tests2"}.WithDefaults(),
 				ColumnFamilyOptions{Name: "tests3"}.WithDefaults(),
+				ColumnFamilyOptions{Name: "tests_pfx", PrefixLen: 2}.WithDefaults(),
+				ColumnFamilyOptions{Name: "tests_pfx_u64", ComparatorType: COMPARATOR_U64_LE, PrefixLen: 4, PrefixOffset: 4}.WithDefaults(),
 			},
 		}.WithDefaults(),
 	}
@@ -1001,4 +1072,10 @@ func seedWriteBatchKeys(t *testing.T, db *DB, cf uint8) {
 	if err = db.WriteBatch(0, opts); err != nil {
 		t.Fatalf("seed write batch: %v", err)
 	}
+}
+
+func u64le(v uint64) []byte {
+	var b = make([]byte, 8)
+	binary.LittleEndian.PutUint64(b, v)
+	return b
 }

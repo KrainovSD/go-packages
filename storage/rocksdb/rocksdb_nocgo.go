@@ -51,6 +51,26 @@ func (db *DB) AutoIncrement(cf uint8, reader uint8, writer uint8, key []byte) (u
 	return 0, ErrCgoRequired
 }
 
+func (db *DB) FlushWAL() error {
+	return ErrCgoRequired
+}
+
+func (db *DB) FlushCF(cf uint8, opts *FlushOptions) error {
+	return ErrCgoRequired
+}
+
+func (db *DB) FlushAll(opts *FlushOptions) error {
+	return ErrCgoRequired
+}
+
+func (db *DB) SetOptions(opts MutableDBOptions) error {
+	return ErrCgoRequired
+}
+
+func (db *DB) SetCFOptions(cf uint8, opts MutableCFOptions) error {
+	return ErrCgoRequired
+}
+
 func (db *DB) DropAndRecreateCF(cf uint8) error {
 	return ErrCgoRequired
 }

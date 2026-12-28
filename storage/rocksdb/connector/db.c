@@ -9,7 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static void db_apply_opts(rocksdb_options_t *opts, db_opts_t *cfg) {
+void db_apply_opts(rocksdb_options_t *opts, db_opts_t *cfg) {
     if (cfg == NULL) {
         return;
     }
@@ -123,9 +123,13 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
     db->cf_handles = calloc(cf_total, sizeof *db->cf_handles);
     db->cf_names = calloc(cf_total, sizeof *db->cf_names);
     db->cf_options = calloc(cf_total, sizeof *db->cf_options);
+    db->cf_prefix_lens = calloc(cf_total, sizeof *db->cf_prefix_lens);
+    db->cf_prefix_offsets = calloc(cf_total, sizeof *db->cf_prefix_offsets);
+    db->cf_comparators = calloc(cf_total, sizeof *db->cf_comparators);
     db->read_options = malloc(db->reader_count * sizeof(*db->read_options));
     db->write_options = malloc(db->writer_count * sizeof(*db->write_options));
     if (!db->cf_handles || !db->cf_names || !db->cf_options ||
+        !db->cf_prefix_lens || !db->cf_prefix_offsets || !db->cf_comparators ||
         !db->read_options || !db->write_options) {
         *err = strdup("oom");
         return NULL;
@@ -144,6 +148,9 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
     for (size_t i = 0; i < cfg->cf_count; i++) {
         db->cf_names[i + 1] = strdup(cfg->cf_opts[i]->name);
         db->cf_options[i + 1] = cf_create(cfg->cf_opts[i], db->shared_cache);
+        db->cf_prefix_lens[i + 1] = cfg->cf_opts[i]->prefix_len;
+        db->cf_prefix_offsets[i + 1] = cfg->cf_opts[i]->prefix_offset;
+        db->cf_comparators[i + 1] = cfg->cf_opts[i]->comparator_type;
     }
     for (size_t i = 0; i < db->reader_count; i++) {
         db->read_options[i] = db_create_reader(cfg->reader_opts[i]);
@@ -165,6 +172,15 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
     db->instance = rocksdb_open_column_families(
         opts, path, cf_total, db->cf_names,
         (const rocksdb_options_t *const *)db->cf_options, db->cf_handles, err);
+    if (db->instance == NULL) {
+        free(db->cf_handles);
+        db->cf_handles = NULL;
+        db_close(db);
+        if (!*err) {
+            *err = strdup("rocksdb_open_column_families failed");
+        }
+        return NULL;
+    }
     return db;
 }
 
@@ -195,6 +211,18 @@ void db_close(db_t *db) {
         }
         free(db->cf_options);
         db->cf_options = NULL;
+    }
+    if (db->cf_prefix_lens != NULL) {
+        free(db->cf_prefix_lens);
+        db->cf_prefix_lens = NULL;
+    }
+    if (db->cf_prefix_offsets != NULL) {
+        free(db->cf_prefix_offsets);
+        db->cf_prefix_offsets = NULL;
+    }
+    if (db->cf_comparators != NULL) {
+        free(db->cf_comparators);
+        db->cf_comparators = NULL;
     }
     if (db->read_options != NULL) {
         for (size_t i = 0; i < db->reader_count; i++) {
@@ -313,4 +341,71 @@ void db_cf_is_valid(db_t *db, uint8_t cf_index, char **err) {
     if (db == NULL || cf_index >= db->cf_count) {
         *err = strdup("cf index out of range");
     }
+}
+
+void db_flush_wal(db_t *db, char **err) {
+    if (err) {
+        *err = NULL;
+    }
+    db_is_valid(db, err);
+    if (*err) {
+        return;
+    }
+    rocksdb_flush_wal(db->instance, 1, err);
+}
+
+static void db_apply_flush_opts(rocksdb_flushoptions_t *opts,
+                                db_flush_opts_t *cfg) {
+    if (cfg->wait.has) {
+        rocksdb_flushoptions_set_wait(opts, cfg->wait.v ? 1 : 0);
+    }
+    if (cfg->allow_write_stall.has) {
+        rocksdb_flushoptions_set_allow_write_stall(
+            opts, cfg->allow_write_stall.v ? 1 : 0);
+    }
+}
+
+void db_cf_flush(db_t *db, uint8_t cf_index, db_flush_opts_t *cfg, char **err) {
+    if (err) {
+        *err = NULL;
+    }
+    db_is_valid(db, err);
+    if (*err) {
+        return;
+    }
+    db_cf_is_valid(db, cf_index, err);
+    if (*err) {
+        return;
+    }
+    rocksdb_flushoptions_t *opts = rocksdb_flushoptions_create();
+    if (opts == NULL) {
+        *err = strdup("oom");
+        return;
+    }
+    if (cfg != NULL) {
+        db_apply_flush_opts(opts, cfg);
+    }
+    rocksdb_flush_cf(db->instance, opts, db->cf_handles[cf_index], err);
+    rocksdb_flushoptions_destroy(opts);
+}
+
+void db_flush(db_t *db, db_flush_opts_t *cfg, char **err) {
+    if (err) {
+        *err = NULL;
+    }
+    db_is_valid(db, err);
+    if (*err) {
+        return;
+    }
+    rocksdb_flushoptions_t *opts = rocksdb_flushoptions_create();
+    if (opts == NULL) {
+        *err = strdup("oom");
+        return;
+    }
+    if (cfg != NULL) {
+        db_apply_flush_opts(opts, cfg);
+    }
+    rocksdb_flushoptions_set_force_atomic_flush(opts, 1);
+    rocksdb_flush(db->instance, opts, err);
+    rocksdb_flushoptions_destroy(opts);
 }

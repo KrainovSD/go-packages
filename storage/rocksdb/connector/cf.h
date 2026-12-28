@@ -64,7 +64,7 @@ typedef struct {
     size_t prefix_len;
     size_t prefix_offset;
     uint8_t comparator_type;
-    rocksdb_mergeoperator_t *merge_operator;
+    void *merge_factory;
 
     cf_memtable_opts_t memtable;
     cf_compaction_opts_t compaction;

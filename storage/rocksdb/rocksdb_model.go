@@ -2,7 +2,9 @@ package rocksdb
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
+	"strings"
 	"unsafe"
 )
 
@@ -44,15 +46,25 @@ const (
 	STATISTICS_LEVEL_ALL                     StatisticsLevel = 5
 )
 
+const migrationCFNamePrefix = "__mig__"
+
 type RocksDBOptions struct {
-	ColumnFamilies []ColumnFamilyOptions
-	Writers        []WriterOptions
-	Readers        []ReaderOptions
+	ColumnFamilies       []ColumnFamilyOptions
+	LegacyColumnFamilies []LegacyColumnFamilyOptions
+	Writers              []WriterOptions
+	Readers              []ReaderOptions
 
 	Maintenance MaintenanceOptions
 	Logs        LogsOptions
 	Cache       CacheOptions
 	Stats       StatsOptions
+}
+
+type LegacyColumnFamilyOptions struct {
+	Name           string
+	TargetName     string
+	ComparatorType ComparatorType
+	MergeFactory   unsafe.Pointer
 }
 
 type MaintenanceOptions struct {
@@ -77,12 +89,17 @@ type StatsOptions struct {
 	StatisticsLevel *StatisticsLevel
 }
 
+type FlushOptions struct {
+	Wait            *bool
+	AllowWriteStall *bool
+}
+
 type ColumnFamilyOptions struct {
 	Name           string
 	PrefixLen      uint64
 	PrefixOffset   uint64
 	ComparatorType ComparatorType
-	MergeOperator  unsafe.Pointer
+	MergeFactory   unsafe.Pointer
 
 	Memtable    MemtableOptions
 	Compaction  CompactionOptions
@@ -244,6 +261,10 @@ var DefaultWriter = WriterOptions{
 	Sync: new(true),
 }
 
+var DefaultNoSyncWriter = WriterOptions{
+	Sync: new(false),
+}
+
 type Operation uint8
 
 const (
@@ -273,6 +294,66 @@ type DatabaseOptions struct {
 func (o *DatabaseOptions) validate() error {
 	if o.Path == "" {
 		return errors.New("path can't be empty")
+	}
+	if o.Rocks != nil {
+		if err := validateLegacyColumnFamilies(o.Rocks); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateLegacyColumnFamilies(rocks *RocksDBOptions) error {
+	var legacy = rocks.LegacyColumnFamilies
+	if len(legacy) == 0 {
+		return nil
+	}
+	var targets = make(map[string]int, len(rocks.ColumnFamilies))
+	for i := range rocks.ColumnFamilies {
+		targets[rocks.ColumnFamilies[i].Name] = i
+		if strings.HasPrefix(rocks.ColumnFamilies[i].Name, migrationCFNamePrefix) {
+			return fmt.Errorf("legacy cf: column family name %q uses reserved prefix %q",
+				rocks.ColumnFamilies[i].Name, migrationCFNamePrefix)
+		}
+	}
+	var oldNames = make(map[string]struct{}, len(legacy))
+	var targetNames = make(map[string]struct{}, len(legacy))
+	for i, l := range legacy {
+		if l.Name == "" {
+			return fmt.Errorf("legacy cf #%d: old name can't be empty", i)
+		}
+		if l.Name == "default" {
+			return fmt.Errorf("legacy cf #%d: old name can't be %q", i, "default")
+		}
+		if strings.HasPrefix(l.Name, migrationCFNamePrefix) {
+			return fmt.Errorf("legacy cf %q: old name can't use reserved prefix %q",
+				l.Name, migrationCFNamePrefix)
+		}
+		if l.TargetName == "" {
+			return fmt.Errorf("legacy cf %q: target name can't be empty", l.Name)
+		}
+		if _, ok := targets[l.TargetName]; !ok {
+			return fmt.Errorf("legacy cf %q: target %q is not present in ColumnFamilies",
+				l.Name, l.TargetName)
+		}
+		if _, dup := oldNames[l.Name]; dup {
+			return fmt.Errorf("legacy cf %q: duplicate old name", l.Name)
+		}
+		if _, dup := targetNames[l.TargetName]; dup {
+			return fmt.Errorf("legacy cf %q: duplicate target %q",
+				l.Name, l.TargetName)
+		}
+		oldNames[l.Name] = struct{}{}
+		targetNames[l.TargetName] = struct{}{}
+	}
+	for _, l := range legacy {
+		if l.Name == l.TargetName {
+			continue
+		}
+		if _, clash := targets[l.Name]; clash {
+			return fmt.Errorf("legacy cf %q: old name collides with column family %q from ColumnFamilies",
+				l.Name, l.Name)
+		}
 	}
 	return nil
 }

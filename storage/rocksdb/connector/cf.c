@@ -301,8 +301,9 @@ rocksdb_options_t *cf_create(cf_opts_t *cfg, rocksdb_cache_t *shared_cache) {
     rocksdb_options_t *opts = rocksdb_options_create();
     cf_apply_opts(opts, cfg);
     cf_set_block_based_table_opts(opts, cfg->table, shared_cache);
-    if (cfg->merge_operator != NULL) {
-        rocksdb_options_set_merge_operator(opts, cfg->merge_operator);
+    if (cfg->merge_factory != NULL) {
+        rocksdb_mergeoperator_t *(*factory)(void) = cfg->merge_factory;
+        rocksdb_options_set_merge_operator(opts, factory());
     }
     rocksdb_slicetransform_t *prefixer =
         create_generic_prefix(cfg->prefix_len, cfg->prefix_offset);
