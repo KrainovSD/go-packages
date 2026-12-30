@@ -5,19 +5,20 @@ package rocksdb
 import (
 	"iter"
 	"unsafe"
+
+	"github.com/KrainovSD/go-packages/helpers/pool"
 )
 
 const valueLenPrefix = 8
 
 type SingleData struct {
-	arena     *Arena
-	arenaChan chan *Arena
-	merged    []byte
+	arena  *Arena
+	arenas *pool.Pool[Arena]
+	merged []byte
 }
 
 func (d *SingleData) Close() {
-	d.arena.reset()
-	d.arenaChan <- d.arena
+	d.arenas.Put(d.arena)
 }
 
 func (d *SingleData) Read() []byte {
@@ -34,12 +35,11 @@ type MultipleData struct {
 	returnKeys bool
 	keys       [][]byte
 	arena      *Arena
-	arenaChan  chan *Arena
+	arenas     *pool.Pool[Arena]
 }
 
 func (d *MultipleData) Close() {
-	d.arena.reset()
-	d.arenaChan <- d.arena
+	d.arenas.Put(d.arena)
 }
 
 func (d *MultipleData) Iter() iter.Seq2[[]byte, []byte] {
@@ -83,7 +83,7 @@ type MultipleCFData struct {
 	keys       [][]byte
 	cfs        []uint8
 	arena      *Arena
-	arenaChan  chan *Arena
+	arenas     *pool.Pool[Arena]
 }
 
 type CFData struct {
@@ -92,8 +92,7 @@ type CFData struct {
 }
 
 func (d *MultipleCFData) Close() {
-	d.arena.reset()
-	d.arenaChan <- d.arena
+	d.arenas.Put(d.arena)
 }
 
 func (d *MultipleCFData) Iter() iter.Seq2[[]byte, CFData] {

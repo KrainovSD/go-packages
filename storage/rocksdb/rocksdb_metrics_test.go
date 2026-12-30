@@ -21,7 +21,7 @@ func TestMetrics(t *testing.T) {
 	}
 	for i := range 3 {
 		var key = fmt.Appendf(nil, "k%d", i)
-		if err = db.Write(3, 0, OPERATION_PUT, key, []byte("value")); err != nil {
+		if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: key, Value: []byte("value")}); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 	}
@@ -57,7 +57,7 @@ func TestMetrics(t *testing.T) {
 			metrics.Tickers[TICKER_NUMBER_KEYS_WRITTEN])
 	}
 	var data *SingleData
-	if data, err = db.Read(3, 0, []byte("k0")); err != nil {
+	if data, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k0"), Snapshot: nil}); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	data.Close()
@@ -84,7 +84,7 @@ func TestMetricsDisabled(t *testing.T) {
 		t.Fatalf("new rocksdb: %v", err)
 	}
 	defer db.Close()
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k0"), []byte("value")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k0"), Value: []byte("value")}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	var metrics *Metrics

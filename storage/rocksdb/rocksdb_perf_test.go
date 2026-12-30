@@ -15,7 +15,7 @@ func TestWithPerfGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new rocksdb: %v", err)
 	}
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k0"), []byte("value")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k0"), Value: []byte("value")}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	db.Close()
@@ -27,7 +27,7 @@ func TestWithPerfGet(t *testing.T) {
 	var perf *PerfMetrics
 	if perf, err = db.WithPerf(PERF_LEVEL_ENABLE_TIME_EXCEPT_FOR_MUTEX, func() error {
 		var err error
-		if data, err = db.Read(3, 0, []byte("k0")); err != nil {
+		if data, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k0"), Snapshot: nil}); err != nil {
 			return fmt.Errorf("read: %w", err)
 		}
 		return nil
@@ -58,7 +58,7 @@ func TestWithPerfWrite(t *testing.T) {
 	defer db.Close()
 	var perf *PerfMetrics
 	if perf, err = db.WithPerf(PERF_LEVEL_ENABLE_TIME_EXCEPT_FOR_MUTEX, func() error {
-		return db.Write(3, 0, OPERATION_PUT, []byte("k0"), []byte("value"))
+		return db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k0"), Value: []byte("value")})
 	}); err != nil {
 		t.Fatalf("with perf: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestWithPerfReset(t *testing.T) {
 		t.Fatalf("new rocksdb: %v", err)
 	}
 	defer db.Close()
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k0"), []byte("value")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k0"), Value: []byte("value")}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	var perf *PerfMetrics

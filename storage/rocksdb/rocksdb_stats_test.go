@@ -30,7 +30,7 @@ func TestStats(t *testing.T) {
 		t.Fatal("write stopped = true, want false")
 	}
 	for i := range 5 {
-		if err = db.Write(3, 0, OPERATION_PUT, fmt.Appendf(nil, "k%d", i), []byte("value")); err != nil {
+		if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: fmt.Appendf(nil, "k%d", i), Value: []byte("value")}); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 	}
@@ -170,10 +170,10 @@ func reopenWithStats(t *testing.T, opts DatabaseOptions) *Stats {
 	}
 	for i := range 3 {
 		var key = fmt.Appendf(nil, "k%d", i)
-		if err = db.Write(3, 0, OPERATION_PUT, key, []byte("value")); err != nil {
+		if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: key, Value: []byte("value")}); err != nil {
 			t.Fatalf("write cf 3: %v", err)
 		}
-		if err = db.Write(4, 0, OPERATION_PUT, key, []byte("value")); err != nil {
+		if err = db.Write(&WriteOptions{CF: 4, Writer: 0, Operation: OPERATION_PUT, Key: key, Value: []byte("value")}); err != nil {
 			t.Fatalf("write cf 4: %v", err)
 		}
 	}

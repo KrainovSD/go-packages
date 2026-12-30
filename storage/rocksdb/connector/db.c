@@ -89,6 +89,34 @@ static rocksdb_writeoptions_t *db_create_writer(db_write_opts_t *opts) {
     return writer;
 }
 
+static db_read_opts_t *db_copy_reader_opts(db_opts_t *cfg, size_t count) {
+    if (count == 0) {
+        return NULL;
+    }
+    db_read_opts_t *copy = calloc(count, sizeof(*copy));
+    if (!copy) {
+        return NULL;
+    }
+    for (size_t i = 0; i < count; i++) {
+        copy[i] = *cfg->reader_opts[i];
+    }
+    return copy;
+}
+
+static db_write_opts_t *db_copy_writer_opts(db_opts_t *cfg, size_t count) {
+    if (count == 0) {
+        return NULL;
+    }
+    db_write_opts_t *copy = calloc(count, sizeof(*copy));
+    if (!copy) {
+        return NULL;
+    }
+    for (size_t i = 0; i < count; i++) {
+        copy[i] = *cfg->writer_opts[i];
+    }
+    return copy;
+}
+
 db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
     if (err) {
         *err = NULL;
@@ -117,6 +145,11 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
         *err = strdup("oom");
         return NULL;
     }
+    if (pthread_mutex_init(&db->snapshots_mutex, NULL) != 0) {
+        free(db);
+        *err = strdup("snapshots mutex init failed");
+        return NULL;
+    }
     db->cf_count = cf_total;
     db->reader_count = cfg->reader_count;
     db->writer_count = cfg->writer_count;
@@ -131,6 +164,13 @@ db_t *db_open(const char *path, db_opts_t *cfg, char **err) {
     if (!db->cf_handles || !db->cf_names || !db->cf_options ||
         !db->cf_prefix_lens || !db->cf_prefix_offsets || !db->cf_comparators ||
         !db->read_options || !db->write_options) {
+        *err = strdup("oom");
+        return NULL;
+    }
+    db->reader_opts = db_copy_reader_opts(cfg, db->reader_count);
+    db->writer_opts = db_copy_writer_opts(cfg, db->writer_count);
+    if ((db->reader_count > 0 && !db->reader_opts) ||
+        (db->writer_count > 0 && !db->writer_opts)) {
         *err = strdup("oom");
         return NULL;
     }
@@ -240,6 +280,25 @@ void db_close(db_t *db) {
         free(db->write_options);
         db->write_options = NULL;
     }
+    if (db->reader_opts != NULL) {
+        free(db->reader_opts);
+        db->reader_opts = NULL;
+    }
+    if (db->writer_opts != NULL) {
+        free(db->writer_opts);
+        db->writer_opts = NULL;
+    }
+    if (db->snapshots != NULL) {
+        pthread_mutex_lock(&db->snapshots_mutex);
+        for (size_t i = 0; i < db->snapshot_count; i++) {
+            rocksdb_release_snapshot(db->instance, db->snapshots[i].ptr);
+        }
+        free(db->snapshots);
+        db->snapshots = NULL;
+        db->snapshot_count = 0;
+        pthread_mutex_unlock(&db->snapshots_mutex);
+    }
+    pthread_mutex_destroy(&db->snapshots_mutex);
     if (db->instance != NULL) {
         rocksdb_close(db->instance);
         db->instance = NULL;
@@ -340,6 +399,154 @@ void db_writer_is_valid(db_t *db, uint8_t writer_index, char **err) {
 void db_cf_is_valid(db_t *db, uint8_t cf_index, char **err) {
     if (db == NULL || cf_index >= db->cf_count) {
         *err = strdup("cf index out of range");
+    }
+}
+
+static db_snapshot_entry_t *
+db_get_snapshot_entry(db_t *db, const rocksdb_snapshot_t *snapshot) {
+    for (size_t i = 0; i < db->snapshot_count; i++) {
+        if (db->snapshots[i].ptr == snapshot) {
+            return &db->snapshots[i];
+        }
+    }
+    return NULL;
+}
+
+static void db_remove_snapshot_entry(db_t *db, db_snapshot_entry_t *entry) {
+    size_t i = (size_t)(entry - db->snapshots);
+    memmove(db->snapshots + i, db->snapshots + i + 1,
+            (db->snapshot_count - i - 1) * sizeof(*db->snapshots));
+    db->snapshot_count--;
+}
+
+const rocksdb_snapshot_t *db_snapshot_create(db_t *db, uint64_t *seq,
+                                             char **err) {
+    if (err) {
+        *err = NULL;
+    }
+    db_is_valid(db, err);
+    if (*err) {
+        return NULL;
+    }
+    const rocksdb_snapshot_t *snapshot = rocksdb_create_snapshot(db->instance);
+    if (snapshot == NULL) {
+        *err = strdup("snapshot is not supported (inplace_update enabled?)");
+        return NULL;
+    }
+    pthread_mutex_lock(&db->snapshots_mutex);
+    db_snapshot_entry_t *entries = realloc(
+        db->snapshots, (db->snapshot_count + 1) * sizeof(*db->snapshots));
+    if (!entries) {
+        pthread_mutex_unlock(&db->snapshots_mutex);
+        rocksdb_release_snapshot(db->instance, snapshot);
+        *err = strdup("oom");
+        return NULL;
+    }
+    db->snapshots = entries;
+    db->snapshots[db->snapshot_count] = (db_snapshot_entry_t){snapshot, 1, 0};
+    db->snapshot_count++;
+    pthread_mutex_unlock(&db->snapshots_mutex);
+    if (seq != NULL) {
+        *seq = rocksdb_snapshot_get_sequence_number(snapshot);
+    }
+    return snapshot;
+}
+
+void db_snapshot_release(db_t *db, const rocksdb_snapshot_t *snapshot,
+                         char **err) {
+    if (err) {
+        *err = NULL;
+    }
+    if (db == NULL || snapshot == NULL) {
+        return;
+    }
+    db_is_valid(db, err);
+    if (*err) {
+        return;
+    }
+    pthread_mutex_lock(&db->snapshots_mutex);
+    db_snapshot_entry_t *entry = db_get_snapshot_entry(db, snapshot);
+    if (entry == NULL) {
+        pthread_mutex_unlock(&db->snapshots_mutex);
+        *err = strdup("snapshot does not belong to this db or has been "
+                      "released");
+        return;
+    }
+    entry->released = 1;
+    if (entry->refs > 0) {
+        entry->refs--;
+    }
+    if (entry->refs == 0) {
+        db_remove_snapshot_entry(db, entry);
+        pthread_mutex_unlock(&db->snapshots_mutex);
+        rocksdb_release_snapshot(db->instance, snapshot);
+        return;
+    }
+    pthread_mutex_unlock(&db->snapshots_mutex);
+}
+
+rocksdb_readoptions_t *
+db_read_options_acquire(db_t *db, uint8_t reader_index,
+                        const rocksdb_snapshot_t *snapshot, char **err) {
+    db_reader_is_valid(db, reader_index, err);
+    if (*err) {
+        return NULL;
+    }
+    if (snapshot == NULL) {
+        return db->read_options[reader_index];
+    }
+    pthread_mutex_lock(&db->snapshots_mutex);
+    db_snapshot_entry_t *entry = db_get_snapshot_entry(db, snapshot);
+    if (entry == NULL || entry->released) {
+        pthread_mutex_unlock(&db->snapshots_mutex);
+        *err = strdup("snapshot does not belong to this db or has been "
+                      "released");
+        return NULL;
+    }
+    entry->refs++;
+    pthread_mutex_unlock(&db->snapshots_mutex);
+    rocksdb_readoptions_t *cloned =
+        db_create_reader(&db->reader_opts[reader_index]);
+    if (!cloned) {
+        db_read_options_release(db, reader_index, cloned, snapshot);
+        *err = strdup("oom");
+        return NULL;
+    }
+    rocksdb_readoptions_set_snapshot(cloned, snapshot);
+    return cloned;
+}
+
+void db_read_options_release(db_t *db, uint8_t reader_index,
+                             rocksdb_readoptions_t *opts,
+                             const rocksdb_snapshot_t *snapshot) {
+    if (opts != NULL && opts != db->read_options[reader_index]) {
+        rocksdb_readoptions_destroy(opts);
+    }
+    if (snapshot != NULL) {
+        pthread_mutex_lock(&db->snapshots_mutex);
+        db_snapshot_entry_t *entry = db_get_snapshot_entry(db, snapshot);
+        if (entry != NULL && entry->refs > 0) {
+            entry->refs--;
+            if (entry->released && entry->refs == 0) {
+                db_remove_snapshot_entry(db, entry);
+                pthread_mutex_unlock(&db->snapshots_mutex);
+                rocksdb_release_snapshot(db->instance, snapshot);
+                return;
+            }
+        }
+        pthread_mutex_unlock(&db->snapshots_mutex);
+    }
+}
+
+rocksdb_writeoptions_t *db_write_options_acquire(db_t *db, uint8_t writer_index,
+                                                 char **err) {
+    return db->write_options[writer_index];
+}
+
+void db_write_options_release(db_t *db, uint8_t writer_index,
+                              rocksdb_writeoptions_t *opts) {
+    if (opts != NULL && opts != db->write_options[writer_index]) {
+        rocksdb_writeoptions_destroy(opts);
     }
 }
 

@@ -4,6 +4,7 @@
 #include "cf.h"
 #include "helpers.h"
 #include "rocksdb_vendor/c.h"
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -72,6 +73,12 @@ typedef struct {
 } db_opts_t;
 
 typedef struct {
+    const rocksdb_snapshot_t *ptr;
+    size_t refs;
+    uint8_t released;
+} db_snapshot_entry_t;
+
+typedef struct {
     rocksdb_column_family_handle_t **cf_handles;
     const char **cf_names;
     rocksdb_options_t **cf_options;
@@ -80,9 +87,14 @@ typedef struct {
     uint8_t *cf_comparators;
     size_t cf_count;
     rocksdb_readoptions_t **read_options;
+    db_read_opts_t *reader_opts;
     size_t reader_count;
     rocksdb_writeoptions_t **write_options;
+    db_write_opts_t *writer_opts;
     size_t writer_count;
+    db_snapshot_entry_t *snapshots;
+    size_t snapshot_count;
+    pthread_mutex_t snapshots_mutex;
     rocksdb_t *instance;
     rocksdb_cache_t *shared_cache;
     rocksdb_options_t *options;
@@ -115,5 +127,25 @@ void db_reader_is_valid(db_t *db, uint8_t reader_index, char **err);
 void db_writer_is_valid(db_t *db, uint8_t writer_index, char **err);
 
 void db_cf_is_valid(db_t *db, uint8_t cf_index, char **err);
+
+const rocksdb_snapshot_t *db_snapshot_create(db_t *db, uint64_t *seq,
+                                             char **err);
+
+void db_snapshot_release(db_t *db, const rocksdb_snapshot_t *snapshot,
+                         char **err);
+
+rocksdb_readoptions_t *
+db_read_options_acquire(db_t *db, uint8_t reader_index,
+                        const rocksdb_snapshot_t *snapshot, char **err);
+
+void db_read_options_release(db_t *db, uint8_t reader_index,
+                             rocksdb_readoptions_t *opts,
+                             const rocksdb_snapshot_t *snapshot);
+
+rocksdb_writeoptions_t *db_write_options_acquire(db_t *db, uint8_t writer_index,
+                                                 char **err);
+
+void db_write_options_release(db_t *db, uint8_t writer_index,
+                              rocksdb_writeoptions_t *opts);
 
 #endif // STORAGE_ROCKSDB_CONNECTOR_DB_H_

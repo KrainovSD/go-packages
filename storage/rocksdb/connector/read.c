@@ -8,7 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-void db_read(db_t *db, uint8_t cf_index, uint8_t reader_index, const char *key,
+void db_read(db_t *db, uint8_t cf_index, uint8_t reader_index,
+             const rocksdb_snapshot_t *snapshot, const char *key,
              size_t key_len, size_t *value_len, db_arena_t *arena, char **err) {
     db_is_valid(db, err);
     if (*err) {
@@ -30,9 +31,14 @@ void db_read(db_t *db, uint8_t cf_index, uint8_t reader_index, const char *key,
     if (*err) {
         return;
     }
-    rocksdb_pinnable_handle_t *h =
-        rocksdb_get_pinned_cf_v2(db->instance, db->read_options[reader_index],
-                                 db->cf_handles[cf_index], key, key_len, err);
+    rocksdb_readoptions_t *reader =
+        db_read_options_acquire(db, reader_index, snapshot, err);
+    if (*err) {
+        return;
+    }
+    rocksdb_pinnable_handle_t *h = rocksdb_get_pinned_cf_v2(
+        db->instance, reader, db->cf_handles[cf_index], key, key_len, err);
+    db_read_options_release(db, reader_index, reader, snapshot);
     if (*err) {
         return;
     }
@@ -97,7 +103,11 @@ void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
     if (*err) {
         return;
     }
-    rocksdb_readoptions_t *reader = db->read_options[opts->reader_index];
+    rocksdb_readoptions_t *reader =
+        db_read_options_acquire(db, opts->reader_index, opts->snapshot, err);
+    if (*err) {
+        return;
+    }
     rocksdb_column_family_handle_t *cf_handle = db->cf_handles[opts->cf_index];
     uint8_t prefix_reader =
         rocksdb_readoptions_get_prefix_same_as_start(reader);
@@ -109,6 +119,7 @@ void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
     rocksdb_iterator_t *iter =
         rocksdb_create_iterator_cf(db->instance, reader, cf_handle);
     if (!iter) {
+        db_read_options_release(db, opts->reader_index, reader, opts->snapshot);
         *err = strdup("create iterator");
         return;
     }
@@ -151,6 +162,7 @@ void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
                     *err = strdup("cursor key not found");
                 }
                 rocksdb_iter_destroy(iter);
+                db_read_options_release(db, opts->reader_index, reader, opts->snapshot);
                 return;
             }
             if (opts->reverse) {
@@ -201,6 +213,7 @@ void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
                     *err = strdup("cursor key not found");
                 }
                 rocksdb_iter_destroy(iter);
+                db_read_options_release(db, opts->reader_index, reader, opts->snapshot);
                 return;
             }
         }
@@ -233,6 +246,7 @@ void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
         db_arena_append(arena, (char *)value, value_len, err);
         if (*err) {
             rocksdb_iter_destroy(iter);
+            db_read_options_release(db, opts->reader_index, reader, opts->snapshot);
             return;
         }
         limit--;
@@ -249,9 +263,11 @@ void db_read_all(db_t *db, db_read_all_opts *opts, db_arena_t *arena,
     }
     rocksdb_iter_get_error(iter, err);
     rocksdb_iter_destroy(iter);
+    db_read_options_release(db, opts->reader_index, reader, opts->snapshot);
 }
 
 void db_read_batch_single_cf(db_t *db, uint8_t cf_index, uint8_t reader_index,
+                             const rocksdb_snapshot_t *snapshot,
                              const rocksdb_slice_t *keys, size_t keys_count,
                              bool sorted_keys, db_arena_t *arena, char **err) {
     db_is_valid(db, err);
@@ -274,9 +290,15 @@ void db_read_batch_single_cf(db_t *db, uint8_t cf_index, uint8_t reader_index,
     if (*err) {
         return;
     }
+    rocksdb_readoptions_t *reader =
+        db_read_options_acquire(db, reader_index, snapshot, err);
+    if (*err) {
+        return;
+    }
     rocksdb_pinnable_multi_get_t *mg = rocksdb_batched_multi_get_pinned_cf(
-        db->instance, db->read_options[reader_index], db->cf_handles[cf_index],
-        keys_count, keys, sorted_keys);
+        db->instance, reader, db->cf_handles[cf_index], keys_count, keys,
+        sorted_keys);
+    db_read_options_release(db, reader_index, reader, snapshot);
     for (size_t i = 0; i < rocksdb_pinnable_multi_get_count(mg); i++) {
         const char *value;
         size_t value_len;
@@ -309,6 +331,7 @@ cleanup:
 }
 
 void db_read_batch_multi_cf(db_t *db, uint8_t *cf_indexes, uint8_t reader_index,
+                            const rocksdb_snapshot_t *snapshot,
                             const char **keys, size_t *key_lens,
                             size_t keys_count, db_arena_t *arena, char **err) {
     db_is_valid(db, err);
@@ -324,6 +347,11 @@ void db_read_batch_multi_cf(db_t *db, uint8_t *cf_indexes, uint8_t reader_index,
         return;
     }
     db_arena_reset(arena, err);
+    if (*err) {
+        return;
+    }
+    rocksdb_readoptions_t *reader =
+        db_read_options_acquire(db, reader_index, snapshot, err);
     if (*err) {
         return;
     }
@@ -347,9 +375,8 @@ void db_read_batch_multi_cf(db_t *db, uint8_t *cf_indexes, uint8_t reader_index,
         }
         cf_handles[i] = db->cf_handles[cf_indexes[i]];
     }
-    rocksdb_multi_get_cf(db->instance, db->read_options[reader_index],
-                         cf_handles, keys_count, keys, key_lens, values,
-                         value_lens, errs);
+    rocksdb_multi_get_cf(db->instance, reader, cf_handles, keys_count, keys,
+                         key_lens, values, value_lens, errs);
     for (size_t i = 0; i < keys_count; i++) {
         if (errs[i] != NULL) {
             *err = strdup(errs[i]);
@@ -366,6 +393,7 @@ void db_read_batch_multi_cf(db_t *db, uint8_t *cf_indexes, uint8_t reader_index,
         }
     }
 cleanup:
+    db_read_options_release(db, reader_index, reader, snapshot);
     if (values) {
         for (size_t i = 0; i < keys_count; i++) {
             if (values[i] != NULL) {

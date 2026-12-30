@@ -105,6 +105,14 @@ func (a *Arena) appendRecord(b []byte) error {
 	return nil
 }
 
+func (a *Arena) capacity() uint64 {
+	var total uint64
+	for i := range a.chunks {
+		total += uint64(a.chunks[i].cap)
+	}
+	return total
+}
+
 func (a *Arena) reset() {
 	for i := range len(a.chunks) {
 		a.chunks[i].len = 0

@@ -175,7 +175,7 @@ func TestMigrationMergeOperands(t *testing.T) {
 	var db = mustOpen(t, first)
 	seedCF(t, db, 1, 1, OPERATION_PUT)
 	seedCF(t, db, 1, 2, OPERATION_MERGE)
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 1, Reader: 0, ReturnKeys: true})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 1, Reader: 0, ReturnKeys: true})
 	if len(keys) != 2 || string(values[0]) != "v1|v1" || string(values[1]) != "v2" {
 		t.Fatalf("merge read before migration: %q / %q", values, keys)
 	}
@@ -187,7 +187,7 @@ func TestMigrationMergeOperands(t *testing.T) {
 	})
 	var migrated = mustOpen(t, second)
 	defer migrated.Close()
-	var mKeys, mValues = readAllKV(t, migrated, &ReadOptions{CF: 1, Reader: 0, ReturnKeys: true})
+	var mKeys, mValues = readAllKV(t, migrated, &ReadAllOptions{CF: 1, Reader: 0, ReturnKeys: true})
 	if len(mKeys) != 2 || string(mKeys[0]) != string(leKey(1)) || string(mKeys[1]) != string(leKey(2)) {
 		t.Fatalf("migrated keys: %v", mKeys)
 	}
@@ -495,7 +495,7 @@ func seedCF(t *testing.T, db *DB, cf uint8, n int, operation Operation) {
 
 func assertCFContents(t *testing.T, db *DB, cf uint8, n int, label string) {
 	t.Helper()
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: cf, Reader: 0, ReturnKeys: true})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: cf, Reader: 0, ReturnKeys: true})
 	if len(keys) != n {
 		t.Fatalf("%s: got %d records, want %d", label, len(keys), n)
 	}

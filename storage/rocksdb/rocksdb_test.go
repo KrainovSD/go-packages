@@ -28,11 +28,11 @@ func TestOpenClose(t *testing.T) {
 func TestWritePutReadDelete(t *testing.T) {
 	var db = testDatabase(t)
 	var err error
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err != nil {
 		t.Fatalf("write put: %v", err)
 	}
 	var single *SingleData
-	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, []byte("v1")) {
@@ -40,7 +40,7 @@ func TestWritePutReadDelete(t *testing.T) {
 	}
 	single.Close()
 
-	if single, err = db.Read(3, 0, []byte("missing")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("missing"), Snapshot: nil}); err != nil {
 		t.Fatalf("read missing: %v", err)
 	}
 	if got := single.Read(); got != nil {
@@ -48,10 +48,10 @@ func TestWritePutReadDelete(t *testing.T) {
 	}
 	single.Close()
 
-	if err = db.Write(3, 0, OPERATION_DELETE, []byte("k1"), nil); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_DELETE, Key: []byte("k1"), Value: nil}); err != nil {
 		t.Fatalf("write delete: %v", err)
 	}
-	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read after delete: %v", err)
 	}
 	if got := single.Read(); got != nil {
@@ -70,7 +70,7 @@ func TestWriteBatchReadAllDelete(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write batch put: %v", err)
 	}
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k1"), []byte("k2"), []byte("k3")},
 		[][]byte{[]byte("v1"), []byte("v2"), []byte("v3")})
@@ -81,7 +81,7 @@ func TestWriteBatchReadAllDelete(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write batch delete + put: %v", err)
 	}
-	keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true})
+	keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k2"), []byte("k3"), []byte("k4")},
 		[][]byte{[]byte("v2"), []byte("v3"), []byte("v4")})
@@ -90,7 +90,7 @@ func TestWriteBatchReadAllDelete(t *testing.T) {
 func TestReadAllOffset(t *testing.T) {
 	var db = testDatabase(t)
 	seedWriteBatchKeys(t, db, 3)
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Offset: 2})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true, Offset: 2})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k3"), []byte("k4"), []byte("k5")},
 		[][]byte{[]byte("v3"), []byte("v4"), []byte("v5")})
@@ -99,7 +99,7 @@ func TestReadAllOffset(t *testing.T) {
 func TestReadAllLimit(t *testing.T) {
 	var db = testDatabase(t)
 	seedWriteBatchKeys(t, db, 3)
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Limit: 2})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true, Limit: 2})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k1"), []byte("k2")},
 		[][]byte{[]byte("v1"), []byte("v2")})
@@ -108,12 +108,12 @@ func TestReadAllLimit(t *testing.T) {
 func TestReadAllCursor(t *testing.T) {
 	var db = testDatabase(t)
 	seedWriteBatchKeys(t, db, 3)
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Cursor: []byte("k2")})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true, Cursor: []byte("k2")})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k3"), []byte("k4"), []byte("k5")},
 		[][]byte{[]byte("v3"), []byte("v4"), []byte("v5")})
 
-	keys, values = readAllKV(t, db, &ReadOptions{
+	keys, values = readAllKV(t, db, &ReadAllOptions{
 		CF:         3,
 		ReturnKeys: true,
 		Cursor:     []byte("k1"),
@@ -128,7 +128,7 @@ func TestReadAllCursor(t *testing.T) {
 func TestReadAllReverse(t *testing.T) {
 	var db = testDatabase(t)
 	seedWriteBatchKeys(t, db, 3)
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Reverse: true})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true, Reverse: true})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k5"), []byte("k4"), []byte("k3"), []byte("k2"), []byte("k1")},
 		[][]byte{[]byte("v5"), []byte("v4"), []byte("v3"), []byte("v2"), []byte("v1")})
@@ -150,7 +150,7 @@ func TestWriteBatchPrefixSpread(t *testing.T) {
 		t.Fatalf("write batch spread: %v", err)
 	}
 	var all *MultipleData
-	if all, err = db.ReadAll(&ReadOptions{CF: 5, ReturnKeys: true, Limit: 100}); err != nil {
+	if all, err = db.ReadAll(&ReadAllOptions{CF: 5, ReturnKeys: true, Limit: 100}); err != nil {
 		t.Fatalf("read all: %v", err)
 	}
 	for key, value := range all.Iter() {
@@ -190,7 +190,7 @@ func TestWriteBatchDeletePrefix(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write batch delete prefix: %v", err)
 	}
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 5, ReturnKeys: true})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 5, ReturnKeys: true})
 	assertKV(t, keys, values, [][]byte{[]byte("other")}, [][]byte{[]byte("keep")})
 }
 
@@ -310,7 +310,7 @@ func TestReadDumpWriteDump(t *testing.T) {
 		defer wg.Done()
 		var err error
 		for i := range 50 {
-			if err = db.Write(5, 0, OPERATION_PUT, fmt.Appendf(nil, "w%d-%d", id, i), []byte("noise")); err != nil {
+			if err = db.Write(&WriteOptions{CF: 5, Writer: 0, Operation: OPERATION_PUT, Key: fmt.Appendf(nil, "w%d-%d", id, i), Value: []byte("noise")}); err != nil {
 				t.Errorf("noise write: %v", err)
 				return
 			}
@@ -336,7 +336,7 @@ func TestReadDumpWriteDump(t *testing.T) {
 		var err error
 		for range 50 {
 			var single *SingleData
-			if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+			if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 				t.Errorf("read k1: %v", err)
 				return
 			}
@@ -347,7 +347,7 @@ func TestReadDumpWriteDump(t *testing.T) {
 			}
 			single.Close()
 			var all *MultipleData
-			if all, err = db.ReadAll(&ReadOptions{CF: 4, ReturnKeys: true}); err != nil {
+			if all, err = db.ReadAll(&ReadAllOptions{CF: 4, ReturnKeys: true}); err != nil {
 				t.Errorf("read all cf4: %v", err)
 				return
 			}
@@ -388,7 +388,7 @@ func TestReadDumpWriteDump(t *testing.T) {
 		t.Fatalf("dump after force restore mismatch:\nfirst:  %s\nsecond: %s", dump, restored)
 	}
 	var single *SingleData
-	if single, err = db.Read(4, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 4, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read cf4 after restore: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, []byte("other")) {
@@ -407,7 +407,7 @@ func TestReadDumpWriteDump(t *testing.T) {
 	if !bytes.Equal(dump, freshDump) {
 		t.Fatalf("fresh dump mismatch:\nfirst:  %s\nsecond: %s", dump, freshDump)
 	}
-	if single, err = fresh.Read(3, 0, []byte("k2")); err != nil {
+	if single, err = fresh.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k2"), Snapshot: nil}); err != nil {
 		t.Fatalf("read fresh k2: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, []byte("v2")) {
@@ -419,10 +419,10 @@ func TestReadDumpWriteDump(t *testing.T) {
 func TestDropAndRecreateCF(t *testing.T) {
 	var db = testDatabase(t)
 	var err error
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if err = db.Write(4, 0, OPERATION_PUT, []byte("k1"), []byte("other")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 4, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("other")}); err != nil {
 		t.Fatalf("write cf4: %v", err)
 	}
 
@@ -431,7 +431,7 @@ func TestDropAndRecreateCF(t *testing.T) {
 	}
 
 	var single *SingleData
-	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read after drop: %v", err)
 	}
 	if got := single.Read(); got != nil {
@@ -439,7 +439,7 @@ func TestDropAndRecreateCF(t *testing.T) {
 	}
 	single.Close()
 
-	if single, err = db.Read(4, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 4, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read cf4: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, []byte("other")) {
@@ -447,10 +447,10 @@ func TestDropAndRecreateCF(t *testing.T) {
 	}
 	single.Close()
 
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k2"), []byte("v2")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k2"), Value: []byte("v2")}); err != nil {
 		t.Fatalf("write after drop: %v", err)
 	}
-	if single, err = db.Read(3, 0, []byte("k2")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k2"), Snapshot: nil}); err != nil {
 		t.Fatalf("read k2: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, []byte("v2")) {
@@ -470,7 +470,7 @@ func TestDropAndRecreateCFConcurrent(t *testing.T) {
 		defer wg.Done()
 		var err error
 		for range 200 {
-			if err = db.Write(3, 0, OPERATION_PUT, fmt.Appendf(nil, "k%d", id), []byte("v")); err != nil {
+			if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: fmt.Appendf(nil, "k%d", id), Value: []byte("v")}); err != nil {
 				t.Errorf("write: %v", err)
 				return
 			}
@@ -502,7 +502,7 @@ func TestSetOptions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("set options: %v", err)
 	}
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err != nil {
 		t.Fatalf("write after set options: %v", err)
 	}
 	if err = db.SetOptions(MutableDBOptions{MaxOpenFiles: new(-1)}); err != nil {
@@ -537,7 +537,7 @@ func TestSetCFOptions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("set cf compression levels: %v", err)
 	}
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err != nil {
 		t.Fatalf("write after set cf options: %v", err)
 	}
 	if err = db.SetCFOptions(200, MutableCFOptions{Compression: CompressionSettings{Type: new(COMPRESSION_LZ4)}}); err == nil {
@@ -558,7 +558,7 @@ func TestSetCFOptionsCompressionChange(t *testing.T) {
 		t.Fatalf("new rocksdb: %v", err)
 	}
 	var first = fmt.Appendf(nil, "first:%s", bytes.Repeat([]byte("a"), 8<<10))
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), first); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: first}); err != nil {
 		t.Fatalf("write k1: %v", err)
 	}
 	db.Close()
@@ -567,7 +567,7 @@ func TestSetCFOptionsCompressionChange(t *testing.T) {
 	}
 	t.Cleanup(db.Close)
 	var single *SingleData
-	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read k1 from sst: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, first) {
@@ -582,7 +582,7 @@ func TestSetCFOptionsCompressionChange(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("set cf compression: %v", err)
 	}
-	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read k1 after compression change: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, first) {
@@ -590,11 +590,11 @@ func TestSetCFOptionsCompressionChange(t *testing.T) {
 	}
 	single.Close()
 	var second = fmt.Appendf(nil, "second:%s", bytes.Repeat([]byte("b"), 8<<10))
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k2"), second); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k2"), Value: second}); err != nil {
 		t.Fatalf("write k2: %v", err)
 	}
 	for key, want := range map[string][]byte{"k1": first, "k2": second} {
-		if single, err = db.Read(3, 0, []byte(key)); err != nil {
+		if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte(key), Snapshot: nil}); err != nil {
 			t.Fatalf("read %s after compression change: %v", key, err)
 		}
 		if got := single.Read(); !bytes.Equal(got, want) {
@@ -612,11 +612,11 @@ func TestTableBlockSize(t *testing.T) {
 		t.Fatalf("new rocksdb with block size: %v", err)
 	}
 	t.Cleanup(db.Close)
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	var single *SingleData
-	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, []byte("v1")) {
@@ -630,7 +630,7 @@ func TestSetCFOptionsAppliedViaStats(t *testing.T) {
 	var err error
 	var value = bytes.Repeat([]byte("v"), 8<<10)
 	for i := range 64 {
-		if err = db.Write(3, 0, OPERATION_PUT, fmt.Appendf(nil, "k%d", i), value); err != nil {
+		if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: fmt.Appendf(nil, "k%d", i), Value: value}); err != nil {
 			t.Fatalf("write with default options: %v", err)
 		}
 	}
@@ -656,7 +656,7 @@ func TestSetCFOptionsAppliedViaStats(t *testing.T) {
 		t.Fatalf("set cf write buffer size: %v", err)
 	}
 	for i := range 64 {
-		if err = db.Write(3, 0, OPERATION_PUT, fmt.Appendf(nil, "s%d", i), value); err != nil {
+		if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: fmt.Appendf(nil, "s%d", i), Value: value}); err != nil {
 			t.Fatalf("write after write buffer size change: %v", err)
 		}
 	}
@@ -676,7 +676,7 @@ func TestSetCFOptionsAppliedViaStats(t *testing.T) {
 	}
 	var single *SingleData
 	for _, key := range []string{"k0", "s0", "k63", "s63"} {
-		if single, err = db.Read(3, 0, []byte(key)); err != nil {
+		if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte(key), Snapshot: nil}); err != nil {
 			t.Fatalf("read %s after flush: %v", key, err)
 		}
 		if got := single.Read(); !bytes.Equal(got, value) {
@@ -711,7 +711,7 @@ func TestAutoIncrement(t *testing.T) {
 		}
 	}
 	var single *SingleData
-	if single, err = db.Read(2, 0, key1); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 2, Reader: 0, Key: key1, Snapshot: nil}); err != nil {
 		t.Fatalf("read counter: %v", err)
 	}
 	var raw = single.Read()
@@ -760,7 +760,7 @@ func TestAutoIncrementConcurrent(t *testing.T) {
 	if len(unique) != goroutinesCount*incrementsPerGoroutine {
 		t.Fatalf("unique ids = %d, want %d", len(unique), goroutinesCount*incrementsPerGoroutine)
 	}
-	var single, err = db.Read(2, 0, key)
+	var single, err = db.Read(&ReadOptions{CF: 2, Reader: 0, Key: key, Snapshot: nil})
 	if err != nil {
 		t.Fatalf("read counter: %v", err)
 	}
@@ -810,14 +810,14 @@ func TestConcurrentReadWrite(t *testing.T) {
 		var err error
 		for i := range 100 {
 			var single *SingleData
-			if single, err = db.Read(3, 0, fmt.Appendf(nil, "k%02d", i%50)); err != nil {
+			if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: fmt.Appendf(nil, "k%02d", i%50), Snapshot: nil}); err != nil {
 				t.Errorf("read: %v", err)
 				return
 			}
 			single.Close()
 			if i%10 == 0 {
 				var all *MultipleData
-				if all, err = db.ReadAll(&ReadOptions{CF: 4, Limit: 10}); err != nil {
+				if all, err = db.ReadAll(&ReadAllOptions{CF: 4, Limit: 10}); err != nil {
 					t.Errorf("read all: %v", err)
 					return
 				}
@@ -842,16 +842,16 @@ func TestErrorPaths(t *testing.T) {
 	if _, err = NewRocksDB(context.Background(), DatabaseOptions{}); err == nil {
 		t.Fatalf("new rocksdb empty path: expected error, got nil")
 	}
-	if _, err = db.Read(99, 0, []byte("k1")); err == nil {
+	if _, err = db.Read(&ReadOptions{CF: 99, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err == nil {
 		t.Fatalf("read invalid cf: expected error, got nil")
 	}
-	if _, err = db.Read(3, 99, []byte("k1")); err == nil {
+	if _, err = db.Read(&ReadOptions{CF: 3, Reader: 99, Key: []byte("k1"), Snapshot: nil}); err == nil {
 		t.Fatalf("read invalid reader: expected error, got nil")
 	}
-	if _, err = db.ReadAll(&ReadOptions{CF: 99}); err == nil {
+	if _, err = db.ReadAll(&ReadAllOptions{CF: 99}); err == nil {
 		t.Fatalf("read all invalid cf: expected error, got nil")
 	}
-	if _, err = db.ReadAll(&ReadOptions{CF: 3, Reader: 99}); err == nil {
+	if _, err = db.ReadAll(&ReadAllOptions{CF: 3, Reader: 99}); err == nil {
 		t.Fatalf("read all invalid reader: expected error, got nil")
 	}
 	if _, err = db.ReadBatchSingle(&ReadBatchSingleOptions{Keys: [][]byte{[]byte("k1")}, Cf: 99}); err == nil {
@@ -866,10 +866,10 @@ func TestErrorPaths(t *testing.T) {
 	if _, err = db.ReadBatchMultiple(&ReadBatchMultipleOptions{Keys: [][]byte{[]byte("k1")}, CFs: []uint8{3}, Reader: 99}); err == nil {
 		t.Fatalf("read batch multiple invalid reader: expected error, got nil")
 	}
-	if err = db.Write(99, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err == nil {
+	if err = db.Write(&WriteOptions{CF: 99, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err == nil {
 		t.Fatalf("write invalid cf: expected error, got nil")
 	}
-	if err = db.Write(3, 99, OPERATION_PUT, []byte("k1"), []byte("v1")); err == nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 99, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err == nil {
 		t.Fatalf("write invalid writer: expected error, got nil")
 	}
 	if err = db.WriteBatch(99, []WriteBatchOptions{
@@ -889,11 +889,11 @@ func TestErrorPaths(t *testing.T) {
 		t.Fatalf("drop and recreate invalid cf: expected error, got nil")
 	}
 
-	if err = db.Write(3, 0, OPERATION_PUT, []byte("k1"), []byte("v1")); err != nil {
+	if err = db.Write(&WriteOptions{CF: 3, Writer: 0, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); err != nil {
 		t.Fatalf("write after errors: %v", err)
 	}
 	var single *SingleData
-	if single, err = db.Read(3, 0, []byte("k1")); err != nil {
+	if single, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1"), Snapshot: nil}); err != nil {
 		t.Fatalf("read after errors: %v", err)
 	}
 	if got := single.Read(); !bytes.Equal(got, []byte("v1")) {
@@ -905,22 +905,22 @@ func TestErrorPaths(t *testing.T) {
 func TestReadAllCursorReverse(t *testing.T) {
 	var db = testDatabase(t)
 	seedWriteBatchKeys(t, db, 3)
-	var keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("k4")})
+	var keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("k4")})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k3"), []byte("k2"), []byte("k1")},
 		[][]byte{[]byte("v3"), []byte("v2"), []byte("v1")})
 
-	keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("k4"), Limit: 2})
+	keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("k4"), Limit: 2})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k3"), []byte("k2")},
 		[][]byte{[]byte("v3"), []byte("v2")})
 
-	keys, values = readAllKV(t, db, &ReadOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("k4"), Offset: 1})
+	keys, values = readAllKV(t, db, &ReadAllOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("k4"), Offset: 1})
 	assertKV(t, keys, values,
 		[][]byte{[]byte("k2"), []byte("k1")},
 		[][]byte{[]byte("v2"), []byte("v1")})
 
-	var data, err = db.ReadAll(&ReadOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("zz")})
+	var data, err = db.ReadAll(&ReadAllOptions{CF: 3, ReturnKeys: true, Reverse: true, Cursor: []byte("zz")})
 	if err == nil {
 		data.Close()
 		t.Fatalf("reverse with missing cursor: want error, got data")
@@ -950,44 +950,44 @@ func TestReadAllPrefixWindow(t *testing.T) {
 	}
 	var keys, values [][]byte
 	for _, reader := range []uint8{0, 1} {
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa")})
 		assertKV(t, keys, values,
 			[][]byte{[]byte("aa1"), []byte("aa2"), []byte("aa9")},
 			[][]byte{[]byte("v1"), []byte("v2"), []byte("v9")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa9")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa9")})
 		assertKV(t, keys, values,
 			[][]byte{[]byte("aa9"), []byte("aa2"), []byte("aa1")},
 			[][]byte{[]byte("v9"), []byte("v2"), []byte("v1")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa2xyz")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa2xyz")})
 		assertKV(t, keys, values, [][]byte{[]byte("aa9")}, [][]byte{[]byte("v9")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("\xff\xffz")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("\xff\xffz")})
 		assertKV(t, keys, values, [][]byte{[]byte("\xff\xffz")}, [][]byte{[]byte("vz")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa\xff\xff\xff")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa\xff\xff\xff")})
 		assertKV(t, keys, values,
 			[][]byte{[]byte("aa9"), []byte("aa2"), []byte("aa1")},
 			[][]byte{[]byte("v9"), []byte("v2"), []byte("v1")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("ac")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("ac")})
 		if len(keys) != 0 || len(values) != 0 {
 			t.Fatalf("empty window: got %q / %q, want empty", keys, values)
 		}
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("a")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("a")})
 		assertKV(t, keys, values,
 			[][]byte{[]byte("aa1"), []byte("aa2"), []byte("aa9"), []byte("ab"), []byte("bb1"), []byte("\xff\xffz")},
 			[][]byte{[]byte("v1"), []byte("v2"), []byte("v9"), []byte("vab"), []byte("vb"), []byte("vz")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa1"), Cursor: []byte("aa1")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Prefix: []byte("aa1"), Cursor: []byte("aa1")})
 		assertKV(t, keys, values, [][]byte{[]byte("aa2"), []byte("aa9")}, [][]byte{[]byte("v2"), []byte("v9")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa9"), Cursor: []byte("aa9")})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 6, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: []byte("aa9"), Cursor: []byte("aa9")})
 		assertKV(t, keys, values, [][]byte{[]byte("aa2"), []byte("aa1")}, [][]byte{[]byte("v2"), []byte("v1")})
 	}
 
 	var u64Prefix = u64le(0x0000000100000001)
 	var u64Top = u64le(0x00000001ffffffff)
 	for _, reader := range []uint8{0, 1} {
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 7, Reader: reader, ReturnKeys: true, Prefix: u64Prefix})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 7, Reader: reader, ReturnKeys: true, Prefix: u64Prefix})
 		assertKV(t, keys, values,
 			[][]byte{u64le(0x0000000100000001), u64le(0x0000000100000002), u64le(0x00000001ffffffff)},
 			[][]byte{[]byte("u1"), []byte("u2"), []byte("umax")})
-		keys, values = readAllKV(t, db, &ReadOptions{CF: 7, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: u64Top})
+		keys, values = readAllKV(t, db, &ReadAllOptions{CF: 7, Reader: reader, ReturnKeys: true, Reverse: true, Prefix: u64Top})
 		assertKV(t, keys, values,
 			[][]byte{u64le(0x00000001ffffffff), u64le(0x0000000100000002), u64le(0x0000000100000001)},
 			[][]byte{[]byte("umax"), []byte("u2"), []byte("u1")})
@@ -1004,7 +1004,7 @@ func testDatabase(t *testing.T) *DB {
 	return db
 }
 
-func readAllKV(t *testing.T, db *DB, opts *ReadOptions) ([][]byte, [][]byte) {
+func readAllKV(t *testing.T, db *DB, opts *ReadAllOptions) ([][]byte, [][]byte) {
 	t.Helper()
 	var data, err = db.ReadAll(opts)
 	if err != nil {

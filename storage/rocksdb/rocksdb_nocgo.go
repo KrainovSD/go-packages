@@ -15,7 +15,7 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 
 func (db *DB) Close() {}
 
-func (db *DB) Read(cf uint8, reader uint8, key []byte) (*SingleData, error) {
+func (db *DB) Read(opts *ReadOptions) (*SingleData, error) {
 	return nil, ErrCgoRequired
 }
 
@@ -31,7 +31,7 @@ func (db *DB) ReadBatchMultiple(opts *ReadBatchMultipleOptions) (*MultipleCFData
 	return nil, ErrCgoRequired
 }
 
-func (db *DB) Write(cf uint8, writer uint8, operation Operation, key []byte, value []byte) error {
+func (db *DB) Write(opts *WriteOptions) error {
 	return ErrCgoRequired
 }
 
@@ -85,6 +85,20 @@ func (db *DB) Metrics() (*Metrics, error) {
 
 func (db *DB) WithPerf(level PerfLevel, fn func() error) (*PerfMetrics, error) {
 	return nil, ErrCgoRequired
+}
+
+type Snapshot struct{}
+
+func (db *DB) Snapshot() (*Snapshot, error) {
+	return nil, ErrCgoRequired
+}
+
+func (s *Snapshot) Sequence() uint64 {
+	return 0
+}
+
+func (s *Snapshot) Release() error {
+	return nil
 }
 
 type SingleData struct{}

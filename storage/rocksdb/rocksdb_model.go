@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -282,13 +283,19 @@ func valueOrDefault[T any](v *T, def T) *T {
 
 var ErrCgoRequired = errors.New("rocksdb: cgo is required")
 
+var ErrDBClosed = errors.New("rocksdb: db is closed")
+
 var ErrMetricsDisabled = errors.New("rocksdb: metrics is disabled")
 
 type DatabaseOptions struct {
-	Path              string
-	ArenaIntitialSize uint64
-	ArenaTTL          uint8
-	Rocks             *RocksDBOptions
+	Path                  string
+	MaxWorkers            uint64
+	ArenaPoolMinSize      uint64
+	ArenaPoolMaxSize      uint64
+	ArenaPoolScanDuration time.Duration
+	ArenaIntitialSize     uint64
+	ArenaTTL              uint8
+	Rocks                 *RocksDBOptions
 }
 
 func (o *DatabaseOptions) validate() error {
@@ -359,6 +366,13 @@ func validateLegacyColumnFamilies(rocks *RocksDBOptions) error {
 }
 
 type ReadOptions struct {
+	CF       uint8
+	Key      []byte
+	Reader   uint8
+	Snapshot *Snapshot
+}
+
+type ReadAllOptions struct {
 	Prefix     []byte
 	PrefixLen  uint64
 	CF         uint8
@@ -368,6 +382,7 @@ type ReadOptions struct {
 	Cursor     []byte
 	Reverse    bool
 	ReturnKeys bool
+	Snapshot   *Snapshot
 }
 
 type ReadBatchSingleOptions struct {
@@ -375,12 +390,22 @@ type ReadBatchSingleOptions struct {
 	Cf         uint8
 	Reader     uint8
 	SortedKeys bool
+	Snapshot   *Snapshot
 }
 
 type ReadBatchMultipleOptions struct {
-	Keys   [][]byte
-	CFs    []uint8
-	Reader uint8
+	Keys     [][]byte
+	CFs      []uint8
+	Reader   uint8
+	Snapshot *Snapshot
+}
+
+type WriteOptions struct {
+	CF        uint8
+	Key       []byte
+	Value     []byte
+	Writer    uint8
+	Operation Operation
 }
 
 type WriteBatchOptions struct {

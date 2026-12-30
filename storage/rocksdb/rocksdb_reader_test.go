@@ -26,7 +26,7 @@ func TestIterKeys(t *testing.T) {
 		}
 	}
 
-	var data = &MultipleData{returnKeys: true, arena: arena, arenaChan: make(chan *Arena, 1)}
+	var data = &MultipleData{returnKeys: true, arena: arena}
 	var keys, values [][]byte
 	for key, value := range data.Iter() {
 		keys = append(keys, key)
@@ -65,7 +65,7 @@ func TestIterValuesOnly(t *testing.T) {
 		}
 	}
 
-	var data = &MultipleData{returnKeys: false, arena: arena, arenaChan: make(chan *Arena, 1)}
+	var data = &MultipleData{returnKeys: false, arena: arena}
 	var values [][]byte
 	for _, value := range data.Iter() {
 		values = append(values, value)
@@ -87,8 +87,7 @@ func TestSingleDataReadEmpty(t *testing.T) {
 	}
 	defer arena.destroy()
 	var data = &SingleData{
-		arena:     arena,
-		arenaChan: make(chan *Arena, 1),
+		arena: arena,
 	}
 	if v := data.Read(); v != nil {
 		t.Fatalf("read on empty arena must return nil, got %d bytes", len(v))

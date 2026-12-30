@@ -21,19 +21,24 @@ import (
 	"fmt"
 	"hash/crc32"
 	"runtime"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
+	"github.com/KrainovSD/go-packages/helpers"
 	keyedmutex "github.com/KrainovSD/go-packages/helpers/keyed_mutex"
+	"github.com/KrainovSD/go-packages/helpers/pool"
 )
 
 type DB struct {
-	arenaChan      chan *Arena
-	db             *C.db_t
-	idMutexes      *keyedmutex.Mutex[uint32]
-	cachePerCF     []bool
+	arenas     *pool.Pool[Arena]
+	workerChan chan struct{}
+	db         *C.db_t
+	idMutexes  *keyedmutex.Mutex[uint32]
+	cachePerCF []bool
+
 	metricsEnabled bool
-	arenaSize      uint64
-	arenaTTL       uint8
+	closed         atomic.Bool
 }
 
 func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
@@ -44,29 +49,52 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 	if err = runLegacyMigrations(opts.Path, opts.Rocks); err != nil {
 		return nil, fmt.Errorf("legacy cf migration: %w", err)
 	}
-	var arenaCount = runtime.NumCPU() * 3
-	var arenaChan = make(chan *Arena, arenaCount)
-	for range arenaCount {
-		var arena, err = newArena(opts.ArenaIntitialSize, opts.ArenaTTL)
-		if err != nil {
-			for range len(arenaChan) {
-				(<-arenaChan).destroy()
-			}
-			return nil, fmt.Errorf("new arena: %w", err)
-		}
-		arenaChan <- arena
+	var workerCount = uint64(runtime.NumCPU() * 3)
+	if opts.MaxWorkers > 0 {
+		workerCount = opts.MaxWorkers
 	}
-	var arena = <-arenaChan
+	var workerChan = make(chan struct{}, workerCount)
+	for range workerCount {
+		workerChan <- struct{}{}
+	}
+	var arenaPoolMinSize = helpers.WithDefault(opts.ArenaPoolMinSize, workerCount)
+	var arenaPoolMaxSize = helpers.WithDefault(opts.ArenaPoolMaxSize, arenaPoolMinSize*3)
+	var arenaPoolScanDuration = helpers.WithDefault(opts.ArenaPoolScanDuration, 30*time.Second)
+	var arenas *pool.Pool[Arena]
+	if arenas, err = pool.New(pool.PoolOptions[Arena]{
+		MinSize:      arenaPoolMinSize,
+		MaxSize:      arenaPoolMaxSize,
+		ScanDuration: arenaPoolScanDuration,
+		New: func() (*Arena, error) {
+			var arena, err = newArena(opts.ArenaIntitialSize, opts.ArenaTTL)
+			if err != nil {
+				return nil, err
+			}
+			return arena, nil
+		},
+		Close: func(a *Arena) error {
+			a.destroy()
+			return nil
+		},
+		Weight: func(a *Arena) uint64 {
+			return a.capacity()
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("new arena pool: %w", err)
+	}
 	var cpath = C.CString(opts.Path)
 	defer C.free(unsafe.Pointer(cpath))
 	var cErr CError
+	var arena *Arena
+	if arena, err = arenas.Get(); err != nil {
+		arenas.Close()
+		return nil, fmt.Errorf("get arena from pool: %w", err)
+	}
 	var db = C.db_open(cpath, opts.Rocks.toC(arena), &cErr.p)
 	arena.reset()
-	arenaChan <- arena
+	arenas.Put(arena)
 	if err = cErr.Error(); err != nil || db == nil {
-		for range cap(arenaChan) {
-			(<-arenaChan).destroy()
-		}
+		arenas.Close()
 		if err == nil {
 			err = fmt.Errorf("rocksdb open failed")
 		}
@@ -81,54 +109,79 @@ func NewRocksDB(ctx context.Context, opts DatabaseOptions) (*DB, error) {
 		}
 	}
 	return &DB{
-		arenaChan:      arenaChan,
+		arenas:         arenas,
+		workerChan:     workerChan,
 		db:             db,
 		idMutexes:      keyedmutex.New[uint32](),
 		cachePerCF:     cachePerCF,
 		metricsEnabled: opts.Rocks.Stats.StatisticsLevel != nil && *opts.Rocks.Stats.StatisticsLevel > 0,
-		arenaSize:      opts.ArenaIntitialSize,
-		arenaTTL:       opts.ArenaTTL,
 	}, nil
 }
 
-func (db *DB) lockDB() func() {
-	var arenas = make([]*Arena, 0, cap(db.arenaChan))
-	for range cap(db.arenaChan) {
-		arenas = append(arenas, <-db.arenaChan)
+func (db *DB) lockWorkers() {
+	for range cap(db.workerChan) {
+		<-db.workerChan
 	}
-	return func() {
-		for _, arena := range arenas {
-			db.arenaChan <- arena
-		}
+}
+
+func (db *DB) unlockWorkers() {
+	for range cap(db.workerChan) {
+		db.workerChan <- struct{}{}
 	}
+}
+
+func (db *DB) lockWorker() error {
+	<-db.workerChan
+	if db.closed.Load() {
+		db.workerChan <- struct{}{}
+		return ErrDBClosed
+	}
+	return nil
+}
+
+func (db *DB) unlockWorker() {
+	db.workerChan <- struct{}{}
 }
 
 func (db *DB) Close() {
-	C.db_close(db.db)
-	for range cap(db.arenaChan) {
-		(<-db.arenaChan).destroy()
+	if !db.closed.CompareAndSwap(false, true) {
+		return
 	}
+	db.lockWorkers()
+	defer db.unlockWorkers()
+	C.db_close(db.db)
+	db.arenas.Close()
 }
 
-func (db *DB) Read(cf uint8, reader uint8, key []byte) (*SingleData, error) {
-	var arena = <-db.arenaChan
-	var cKey, CKeyLen = arena.append(key)
+func (db *DB) Read(opts *ReadOptions) (*SingleData, error) {
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return nil, err
+	}
+	var cKey, CKeyLen = arena.append(opts.Key)
 	var CValueLen C.size_t
 	var cErr CError
-	C.db_read(db.db, C.uint8_t(cf), C.uint8_t(reader), cKey, CKeyLen, &CValueLen, arena.p, &cErr.p)
-	if err := cErr.Error(); err != nil {
-		arena.reset()
-		db.arenaChan <- arena
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return nil, err
+	}
+	C.db_read(db.db, C.uint8_t(opts.CF), C.uint8_t(opts.Reader), readSnapshot(opts.Snapshot), cKey, CKeyLen, &CValueLen, arena.p, &cErr.p)
+	db.unlockWorker()
+	if err = cErr.Error(); err != nil {
+		db.arenas.Put(arena)
 		return nil, err
 	}
 	return &SingleData{
-		arena:     arena,
-		arenaChan: db.arenaChan,
+		arena:  arena,
+		arenas: db.arenas,
 	}, nil
 }
 
-func (db *DB) ReadAll(opts *ReadOptions) (*MultipleData, error) {
-	var arena = <-db.arenaChan
+func (db *DB) ReadAll(opts *ReadAllOptions) (*MultipleData, error) {
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return nil, err
+	}
 	var cPrefix, cPrefixLen = arena.append(opts.Prefix)
 	if opts.PrefixLen != 0 {
 		cPrefixLen = C.size_t(opts.PrefixLen)
@@ -145,23 +198,31 @@ func (db *DB) ReadAll(opts *ReadOptions) (*MultipleData, error) {
 		cursor_len:   cCursorLen,
 		reverse:      C.bool(opts.Reverse),
 		keys:         C.bool(opts.ReturnKeys),
+		snapshot:     readSnapshot(opts.Snapshot),
 	}
 	var cErr CError
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return nil, err
+	}
 	C.db_read_all(db.db, &cOpts, arena.p, &cErr.p)
-	if err := cErr.Error(); err != nil {
-		arena.reset()
-		db.arenaChan <- arena
+	db.unlockWorker()
+	if err = cErr.Error(); err != nil {
+		db.arenas.Put(arena)
 		return nil, err
 	}
 	return &MultipleData{
 		returnKeys: opts.ReturnKeys,
 		arena:      arena,
-		arenaChan:  db.arenaChan,
+		arenas:     db.arenas,
 	}, nil
 }
 
 func (db *DB) ReadBatchSingle(opts *ReadBatchSingleOptions) (*MultipleData, error) {
-	var arena = <-db.arenaChan
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return nil, err
+	}
 	var cKeys = (*C.rocksdb_slice_t)(arena.alloc(
 		uintptr(len(opts.Keys))*unsafe.Sizeof(C.rocksdb_slice_t{}),
 		unsafe.Alignof(C.rocksdb_slice_t{}),
@@ -172,23 +233,30 @@ func (db *DB) ReadBatchSingle(opts *ReadBatchSingleOptions) (*MultipleData, erro
 		keySlices[i] = C.rocksdb_slice_t{data: data, size: size}
 	}
 	var cErr CError
-	C.db_read_batch_single_cf(db.db, C.uint8_t(opts.Cf), C.uint8_t(opts.Reader), cKeys,
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return nil, err
+	}
+	C.db_read_batch_single_cf(db.db, C.uint8_t(opts.Cf), C.uint8_t(opts.Reader), readSnapshot(opts.Snapshot), cKeys,
 		C.size_t(uint64(len(opts.Keys))), C.bool(opts.SortedKeys), arena.p, &cErr.p)
-	if err := cErr.Error(); err != nil {
-		arena.reset()
-		db.arenaChan <- arena
+	db.unlockWorker()
+	if err = cErr.Error(); err != nil {
+		db.arenas.Put(arena)
 		return nil, err
 	}
 	return &MultipleData{
 		returnKeys: true,
 		arena:      arena,
-		arenaChan:  db.arenaChan,
+		arenas:     db.arenas,
 		keys:       opts.Keys,
 	}, nil
 }
 
 func (db *DB) ReadBatchMultiple(opts *ReadBatchMultipleOptions) (*MultipleCFData, error) {
-	var arena = <-db.arenaChan
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return nil, err
+	}
 	var cCfs = (*C.uint8_t)(arena.alloc(uintptr(len(opts.Keys)), 1))
 	var cKeys = (**C.char)(arena.alloc(
 		uintptr(len(opts.Keys))*unsafe.Sizeof((*C.char)(nil)),
@@ -206,46 +274,68 @@ func (db *DB) ReadBatchMultiple(opts *ReadBatchMultipleOptions) (*MultipleCFData
 		cfs[i] = C.uint8_t(opts.CFs[i])
 	}
 	var cErr CError
-	C.db_read_batch_multi_cf(db.db, cCfs, C.uint8_t(opts.Reader), cKeys, cKeyLens,
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return nil, err
+	}
+	C.db_read_batch_multi_cf(db.db, cCfs, C.uint8_t(opts.Reader), readSnapshot(opts.Snapshot), cKeys, cKeyLens,
 		C.size_t(uint64(len(opts.Keys))), arena.p, &cErr.p)
-	if err := cErr.Error(); err != nil {
-		arena.reset()
-		db.arenaChan <- arena
+	db.unlockWorker()
+	if err = cErr.Error(); err != nil {
+		db.arenas.Put(arena)
 		return nil, err
 	}
 	return &MultipleCFData{
 		returnKeys: true,
 		arena:      arena,
-		arenaChan:  db.arenaChan,
+		arenas:     db.arenas,
 		keys:       opts.Keys,
 		cfs:        opts.CFs,
 	}, nil
 }
 
-func (db *DB) Write(cf uint8, writer uint8, operation Operation, key []byte, value []byte) error {
-	var arena = <-db.arenaChan
-	var cKey, cKeyLen = arena.append(key)
-	var cValue, cValueLen = arena.append(value)
+func (db *DB) Write(opts *WriteOptions) error {
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return err
+	}
+	var cKey, cKeyLen = arena.append(opts.Key)
+	var cValue, cValueLen = arena.append(opts.Value)
 	var cErr CError
-	C.db_write(db.db, C.uint8_t(cf), C.uint8_t(writer), C.uint8_t(operation),
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return err
+	}
+	C.db_write(db.db, C.uint8_t(opts.CF), C.uint8_t(opts.Writer), C.uint8_t(opts.Operation),
 		cKey, cKeyLen, cValue, cValueLen, &cErr.p)
-	var err = cErr.Error()
-	arena.reset()
-	db.arenaChan <- arena
+	db.unlockWorker()
+	err = cErr.Error()
+	db.arenas.Put(arena)
 	return err
 }
 
 func (db *DB) WriteBatch(writer uint8, opts []WriteBatchOptions) error {
-	var arena = <-db.arenaChan
-	var err = db.writeBatch(writer, opts, arena)
-	arena.reset()
-	db.arenaChan <- arena
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return err
+	}
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return err
+	}
+	err = db.writeBatch(writer, opts, arena)
+	db.unlockWorker()
+	db.arenas.Put(arena)
 	return err
 }
 
 func (db *DB) FlushWAL() error {
+	if err := db.lockWorker(); err != nil {
+		return err
+	}
 	var cErr CError
 	C.db_flush_wal(db.db, &cErr.p)
+	db.unlockWorker()
 	var err = cErr.Error()
 	if err != nil {
 		return fmt.Errorf("flush wal: %w", err)
@@ -254,12 +344,20 @@ func (db *DB) FlushWAL() error {
 }
 
 func (db *DB) FlushCF(cf uint8, opts *FlushOptions) error {
-	var arena = <-db.arenaChan
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return err
+	}
+	var cFlush = opts.toC(arena)
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return err
+	}
 	var cErr CError
-	C.db_cf_flush(db.db, C.uint8_t(cf), opts.toC(arena), &cErr.p)
-	var err = cErr.Error()
-	arena.reset()
-	db.arenaChan <- arena
+	C.db_cf_flush(db.db, C.uint8_t(cf), cFlush, &cErr.p)
+	db.unlockWorker()
+	err = cErr.Error()
+	db.arenas.Put(arena)
 	if err != nil {
 		return fmt.Errorf("flush cf %d: %w", cf, err)
 	}
@@ -267,12 +365,20 @@ func (db *DB) FlushCF(cf uint8, opts *FlushOptions) error {
 }
 
 func (db *DB) FlushAll(opts *FlushOptions) error {
-	var arena = <-db.arenaChan
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return err
+	}
+	var cFlush = opts.toC(arena)
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return err
+	}
 	var cErr CError
-	C.db_flush(db.db, opts.toC(arena), &cErr.p)
-	var err = cErr.Error()
-	arena.reset()
-	db.arenaChan <- arena
+	C.db_flush(db.db, cFlush, &cErr.p)
+	db.unlockWorker()
+	err = cErr.Error()
+	db.arenas.Put(arena)
 	if err != nil {
 		return fmt.Errorf("flush all: %w", err)
 	}
@@ -317,7 +423,7 @@ func (db *DB) ReadDump(reader uint8) ([]byte, error) {
 	var dumps = make([]Dump, 0, int(db.db.cf_count))
 	for cf := uint8(0); uint64(cf) < uint64(db.db.cf_count); cf++ {
 		var dump = Dump{CF: cf}
-		var data, err = db.ReadAll(&ReadOptions{CF: cf, Reader: reader, ReturnKeys: true})
+		var data, err = db.ReadAll(&ReadAllOptions{CF: cf, Reader: reader, ReturnKeys: true})
 		if err != nil {
 			return nil, fmt.Errorf("read all cf %d: %w", cf, err)
 		}
@@ -366,8 +472,8 @@ func (db *DB) WriteDump(writer uint8, dump []byte, force bool) error {
 		}
 		return nil
 	}
-	var unlock = db.lockDB()
-	defer unlock()
+	db.lockWorkers()
+	defer db.unlockWorkers()
 	for cf := uint8(1); uint64(cf) < uint64(db.db.cf_count); cf++ {
 		var cErr CError
 		C.db_cf_drop_and_recreate(db.db, C.uint8_t(cf), &cErr.p)
@@ -379,10 +485,10 @@ func (db *DB) WriteDump(writer uint8, dump []byte, force bool) error {
 		return nil
 	}
 	var arena *Arena
-	if arena, err = newArena(db.arenaSize, db.arenaTTL); err != nil {
-		return fmt.Errorf("new arena: %w", err)
+	if arena, err = db.arenas.Get(); err != nil {
+		return err
 	}
-	defer arena.destroy()
+	defer db.arenas.Put(arena)
 	return db.writeBatch(writer, opts, arena)
 }
 
@@ -390,15 +496,22 @@ func (db *DB) AutoIncrement(cf uint8, reader uint8, writer uint8, key []byte) (u
 	var lockKey = crc32.ChecksumIEEE(key)
 	db.idMutexes.Lock(lockKey)
 	defer db.idMutexes.Unlock(lockKey)
-	var arena = <-db.arenaChan
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return 0, err
+	}
 	var cKey, cKeyLen = arena.append(key)
 	var cNext C.uint64_t
 	var cErr CError
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return 0, err
+	}
 	C.db_auto_increment(db.db, C.uint8_t(cf), C.uint8_t(reader), C.uint8_t(writer),
 		cKey, cKeyLen, &cNext, &cErr.p)
-	var err = cErr.Error()
-	arena.reset()
-	db.arenaChan <- arena
+	db.unlockWorker()
+	err = cErr.Error()
+	db.arenas.Put(arena)
 	if err != nil {
 		return 0, fmt.Errorf("auto increment cf %d: %w", cf, err)
 	}
@@ -406,8 +519,8 @@ func (db *DB) AutoIncrement(cf uint8, reader uint8, writer uint8, key []byte) (u
 }
 
 func (db *DB) DropAndRecreateCF(cf uint8) error {
-	var unlock = db.lockDB()
-	defer unlock()
+	db.lockWorkers()
+	defer db.unlockWorkers()
 	var cErr CError
 	C.db_cf_drop_and_recreate(db.db, C.uint8_t(cf), &cErr.p)
 	if err := cErr.Error(); err != nil {
@@ -417,12 +530,20 @@ func (db *DB) DropAndRecreateCF(cf uint8) error {
 }
 
 func (db *DB) SetOptions(opts MutableDBOptions) error {
-	var arena = <-db.arenaChan
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return err
+	}
+	var cOpts = opts.toC(arena)
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return err
+	}
 	var cErr CError
-	C.db_set_options(db.db, opts.toC(arena), &cErr.p)
-	var err = cErr.Error()
-	arena.reset()
-	db.arenaChan <- arena
+	C.db_set_options(db.db, cOpts, &cErr.p)
+	db.unlockWorker()
+	err = cErr.Error()
+	db.arenas.Put(arena)
 	if err != nil {
 		return fmt.Errorf("set options: %w", err)
 	}
@@ -430,12 +551,20 @@ func (db *DB) SetOptions(opts MutableDBOptions) error {
 }
 
 func (db *DB) SetCFOptions(cf uint8, opts MutableCFOptions) error {
-	var arena = <-db.arenaChan
+	var arena, err = db.arenas.Get()
+	if err != nil {
+		return err
+	}
+	var cOpts = opts.toC(arena)
+	if err = db.lockWorker(); err != nil {
+		db.arenas.Put(arena)
+		return err
+	}
 	var cErr CError
-	C.db_cf_set_options(db.db, C.uint8_t(cf), opts.toC(arena), &cErr.p)
-	var err = cErr.Error()
-	arena.reset()
-	db.arenaChan <- arena
+	C.db_cf_set_options(db.db, C.uint8_t(cf), cOpts, &cErr.p)
+	db.unlockWorker()
+	err = cErr.Error()
+	db.arenas.Put(arena)
 	if err != nil {
 		return fmt.Errorf("set cf %d options: %w", cf, err)
 	}
@@ -443,6 +572,10 @@ func (db *DB) SetCFOptions(cf uint8, opts MutableCFOptions) error {
 }
 
 func (db *DB) Stats() (*Stats, error) {
+	if err := db.lockWorker(); err != nil {
+		return nil, err
+	}
+	defer db.unlockWorker()
 	var cDB C.db_stats_t
 	var cErr CError
 	C.db_stats(db.db, &cDB, &cErr.p)
@@ -520,6 +653,10 @@ func (db *DB) Metrics() (*Metrics, error) {
 	if !db.metricsEnabled {
 		return nil, ErrMetricsDisabled
 	}
+	if err := db.lockWorker(); err != nil {
+		return nil, err
+	}
+	defer db.unlockWorker()
 	var cMetrics C.metrics_t
 	var cErr CError
 	C.db_metrics(db.db, &cMetrics, &cErr.p)
