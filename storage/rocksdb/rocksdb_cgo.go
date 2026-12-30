@@ -420,11 +420,17 @@ func (db *DB) writeBatch(writer uint8, opts []WriteBatchOptions, arena *Arena) e
 }
 
 func (db *DB) ReadDump(reader uint8) ([]byte, error) {
+	var snap *Snapshot
+	var err error
+	if snap, err = db.Snapshot(); err != nil {
+		return nil, fmt.Errorf("snapshot for dump: %w", err)
+	}
+	defer snap.Release()
 	var dumps = make([]Dump, 0, int(db.db.cf_count))
 	for cf := uint8(0); uint64(cf) < uint64(db.db.cf_count); cf++ {
 		var dump = Dump{CF: cf}
-		var data, err = db.ReadAll(&ReadAllOptions{CF: cf, Reader: reader, ReturnKeys: true})
-		if err != nil {
+		var data *MultipleData
+		if data, err = db.ReadAll(&ReadAllOptions{CF: cf, Reader: reader, ReturnKeys: true, Snapshot: snap}); err != nil {
 			return nil, fmt.Errorf("read all cf %d: %w", cf, err)
 		}
 		for key, value := range data.Iter() {
@@ -435,7 +441,6 @@ func (db *DB) ReadDump(reader uint8) ([]byte, error) {
 		dumps = append(dumps, dump)
 	}
 	var raw []byte
-	var err error
 	if raw, err = json.Marshal(dumps); err != nil {
 		return nil, fmt.Errorf("marshal dump: %w", err)
 	}
