@@ -13,6 +13,25 @@ typedef struct {
     opt_bool_t verify_checksums;
     opt_bool_t total_order_seek;
     opt_bool_t prefix_same_as_start;
+    opt_bool_t tailing;
+    opt_bool_t pin_data;
+    opt_bool_t auto_prefix_mode;
+    opt_bool_t ignore_range_deletions;
+    opt_bool_t async_io;
+    opt_bool_t optimize_multiget_for_io;
+    opt_bool_t adaptive_readahead;
+    opt_bool_t auto_readahead_size;
+    opt_bool_t allow_unprepared_value;
+    opt_bool_t auto_refresh_iterator_with_snapshot;
+    opt_bool_t background_purge_on_iterator_cleanup;
+    opt_u64_t deadline;
+    opt_u64_t io_timeout;
+    opt_u64_t value_size_soft_limit;
+    opt_u64_t max_skippable_internal_keys;
+    opt_size_t readahead_size;
+    opt_size_t merge_operand_count_threshold;
+    opt_int_t read_tier;
+    opt_int_t rate_limiter_priority;
 } db_read_opts_t;
 
 typedef struct {
@@ -20,6 +39,10 @@ typedef struct {
     opt_bool_t disable_wal;
     opt_bool_t no_slowdown;
     opt_bool_t low_pri;
+    opt_bool_t ignore_missing_column_families;
+    opt_bool_t memtable_insert_hint_per_batch;
+    opt_int_t rate_limiter_priority;
+    opt_size_t protection_bytes_per_key;
 } db_write_opts_t;
 
 typedef struct {

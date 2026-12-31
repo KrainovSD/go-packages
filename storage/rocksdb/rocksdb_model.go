@@ -15,6 +15,23 @@ const (
 	COMPARATOR_U64_LE ComparatorType = iota + 1
 )
 
+type ReadTier int
+
+const (
+	READ_TIER_READ_ALL    ReadTier = 0
+	READ_TIER_BLOCK_CACHE ReadTier = 1
+)
+
+type RateLimiterPriority int
+
+const (
+	RATE_LIMITER_IO_LOW   RateLimiterPriority = 0
+	RATE_LIMITER_IO_MID   RateLimiterPriority = 1
+	RATE_LIMITER_IO_HIGH  RateLimiterPriority = 2
+	RATE_LIMITER_IO_USER  RateLimiterPriority = 3
+	RATE_LIMITER_IO_TOTAL RateLimiterPriority = 4
+)
+
 type Compression int
 
 const (
@@ -194,17 +211,40 @@ type MutableCompactionOptions struct {
 }
 
 type WriterOptions struct {
-	Sync       *bool
-	DisableWal *bool
-	NoSlowdown *bool
-	LowPri     *bool
+	Sync                        *bool
+	DisableWal                  *bool
+	NoSlowdown                  *bool
+	LowPri                      *bool
+	IgnoreMissingColumnFamilies *bool
+	MemtableInsertHintPerBatch  *bool
+	RateLimiterPriority         *RateLimiterPriority
+	ProtectionBytesPerKey       *uint64
 }
 
 type ReaderOptions struct {
-	FillCache         *bool
-	VerifyChecksums   *bool
-	TotalOrderSeek    *bool
-	PrefixSameAsStart *bool
+	FillCache                        *bool
+	VerifyChecksums                  *bool
+	TotalOrderSeek                   *bool
+	PrefixSameAsStart                *bool
+	Tailing                          *bool
+	PinData                          *bool
+	AutoPrefixMode                   *bool
+	IgnoreRangeDeletions             *bool
+	AsyncIO                          *bool
+	OptimizeMultiGetForIO            *bool
+	AdaptiveReadahead                *bool
+	AutoReadaheadSize                *bool
+	AllowUnpreparedValue             *bool
+	AutoRefreshIteratorWithSnapshot  *bool
+	BackgroundPurgeOnIteratorCleanup *bool
+	Deadline                         *uint64
+	IOTimeout                        *uint64
+	ReadTier                         *ReadTier
+	RateLimiterPriority              *RateLimiterPriority
+	ValueSizeSoftLimit               *uint64
+	MaxSkippableInternalKeys         *uint64
+	ReadaheadSize                    *uint64
+	MergeOperandCountThreshold       *uint64
 }
 
 func (opts RocksDBOptions) WithDefaults() *RocksDBOptions {
@@ -286,6 +326,8 @@ var ErrCgoRequired = errors.New("rocksdb: cgo is required")
 var ErrDBClosed = errors.New("rocksdb: db is closed")
 
 var ErrMetricsDisabled = errors.New("rocksdb: metrics is disabled")
+
+var ErrIteratorClosed = errors.New("rocksdb: iterator is closed")
 
 type DatabaseOptions struct {
 	Path                  string
@@ -383,6 +425,12 @@ type ReadAllOptions struct {
 	Reverse    bool
 	ReturnKeys bool
 	Snapshot   *Snapshot
+}
+
+type IteratorOptions struct {
+	CF       uint8
+	Reader   uint8
+	Snapshot *Snapshot
 }
 
 type ReadBatchSingleOptions struct {

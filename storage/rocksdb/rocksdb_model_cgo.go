@@ -210,10 +210,14 @@ func (o *MutableCompactionOptions) toC() C.cf_mutable_compaction_opts_t {
 func (o *WriterOptions) toC(arena *Arena) *C.db_write_opts_t {
 	var cOpts = (*C.db_write_opts_t)(arena.alloc(unsafe.Sizeof(C.db_write_opts_t{}), unsafe.Alignof(C.db_write_opts_t{})))
 	*cOpts = C.db_write_opts_t{
-		sync:        optBool(o.Sync),
-		disable_wal: optBool(o.DisableWal),
-		no_slowdown: optBool(o.NoSlowdown),
-		low_pri:     optBool(o.LowPri),
+		sync:                           optBool(o.Sync),
+		disable_wal:                    optBool(o.DisableWal),
+		no_slowdown:                    optBool(o.NoSlowdown),
+		low_pri:                        optBool(o.LowPri),
+		ignore_missing_column_families: optBool(o.IgnoreMissingColumnFamilies),
+		memtable_insert_hint_per_batch: optBool(o.MemtableInsertHintPerBatch),
+		rate_limiter_priority:          optInt(o.RateLimiterPriority),
+		protection_bytes_per_key:       optSize(o.ProtectionBytesPerKey),
 	}
 	return cOpts
 }
@@ -221,10 +225,29 @@ func (o *WriterOptions) toC(arena *Arena) *C.db_write_opts_t {
 func (o *ReaderOptions) toC(arena *Arena) *C.db_read_opts_t {
 	var cOpts = (*C.db_read_opts_t)(arena.alloc(unsafe.Sizeof(C.db_read_opts_t{}), unsafe.Alignof(C.db_read_opts_t{})))
 	*cOpts = C.db_read_opts_t{
-		fill_cache:           optBool(o.FillCache),
-		verify_checksums:     optBool(o.VerifyChecksums),
-		total_order_seek:     optBool(o.TotalOrderSeek),
-		prefix_same_as_start: optBool(o.PrefixSameAsStart),
+		fill_cache:                           optBool(o.FillCache),
+		verify_checksums:                     optBool(o.VerifyChecksums),
+		total_order_seek:                     optBool(o.TotalOrderSeek),
+		prefix_same_as_start:                 optBool(o.PrefixSameAsStart),
+		tailing:                              optBool(o.Tailing),
+		pin_data:                             optBool(o.PinData),
+		auto_prefix_mode:                     optBool(o.AutoPrefixMode),
+		ignore_range_deletions:               optBool(o.IgnoreRangeDeletions),
+		async_io:                             optBool(o.AsyncIO),
+		optimize_multiget_for_io:             optBool(o.OptimizeMultiGetForIO),
+		adaptive_readahead:                   optBool(o.AdaptiveReadahead),
+		auto_readahead_size:                  optBool(o.AutoReadaheadSize),
+		allow_unprepared_value:               optBool(o.AllowUnpreparedValue),
+		auto_refresh_iterator_with_snapshot:  optBool(o.AutoRefreshIteratorWithSnapshot),
+		background_purge_on_iterator_cleanup: optBool(o.BackgroundPurgeOnIteratorCleanup),
+		deadline:                             optU64(o.Deadline),
+		io_timeout:                           optU64(o.IOTimeout),
+		read_tier:                            optInt(o.ReadTier),
+		rate_limiter_priority:                optInt(o.RateLimiterPriority),
+		value_size_soft_limit:                optU64(o.ValueSizeSoftLimit),
+		max_skippable_internal_keys:          optU64(o.MaxSkippableInternalKeys),
+		readahead_size:                       optSize(o.ReadaheadSize),
+		merge_operand_count_threshold:        optSize(o.MergeOperandCountThreshold),
 	}
 	return cOpts
 }

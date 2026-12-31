@@ -68,6 +68,75 @@ static rocksdb_readoptions_t *db_create_reader(db_read_opts_t *opts) {
         rocksdb_readoptions_set_prefix_same_as_start(
             reader, opts->prefix_same_as_start.v ? 1 : 0);
     }
+    if (opts->tailing.has) {
+        rocksdb_readoptions_set_tailing(reader, opts->tailing.v ? 1 : 0);
+    }
+    if (opts->pin_data.has) {
+        rocksdb_readoptions_set_pin_data(reader, opts->pin_data.v ? 1 : 0);
+    }
+    if (opts->auto_prefix_mode.has) {
+        rocksdb_readoptions_set_auto_prefix_mode(
+            reader, opts->auto_prefix_mode.v ? 1 : 0);
+    }
+    if (opts->ignore_range_deletions.has) {
+        rocksdb_readoptions_set_ignore_range_deletions(
+            reader, opts->ignore_range_deletions.v ? 1 : 0);
+    }
+    if (opts->async_io.has) {
+        rocksdb_readoptions_set_async_io(reader, opts->async_io.v ? 1 : 0);
+    }
+    if (opts->optimize_multiget_for_io.has) {
+        rocksdb_readoptions_set_optimize_multiget_for_io(
+            reader, opts->optimize_multiget_for_io.v ? 1 : 0);
+    }
+    if (opts->adaptive_readahead.has) {
+        rocksdb_readoptions_set_adaptive_readahead(
+            reader, opts->adaptive_readahead.v ? 1 : 0);
+    }
+    if (opts->auto_readahead_size.has) {
+        rocksdb_readoptions_set_auto_readahead_size(
+            reader, opts->auto_readahead_size.v ? 1 : 0);
+    }
+    if (opts->allow_unprepared_value.has) {
+        rocksdb_readoptions_set_allow_unprepared_value(
+            reader, opts->allow_unprepared_value.v ? 1 : 0);
+    }
+    if (opts->auto_refresh_iterator_with_snapshot.has) {
+        rocksdb_readoptions_set_auto_refresh_iterator_with_snapshot(
+            reader, opts->auto_refresh_iterator_with_snapshot.v ? 1 : 0);
+    }
+    if (opts->background_purge_on_iterator_cleanup.has) {
+        rocksdb_readoptions_set_background_purge_on_iterator_cleanup(
+            reader, opts->background_purge_on_iterator_cleanup.v ? 1 : 0);
+    }
+    if (opts->deadline.has) {
+        rocksdb_readoptions_set_deadline(reader, opts->deadline.v);
+    }
+    if (opts->io_timeout.has) {
+        rocksdb_readoptions_set_io_timeout(reader, opts->io_timeout.v);
+    }
+    if (opts->read_tier.has) {
+        rocksdb_readoptions_set_read_tier(reader, opts->read_tier.v);
+    }
+    if (opts->rate_limiter_priority.has) {
+        rocksdb_readoptions_set_rate_limiter_priority(
+            reader, opts->rate_limiter_priority.v);
+    }
+    if (opts->value_size_soft_limit.has) {
+        rocksdb_readoptions_set_value_size_soft_limit(
+            reader, opts->value_size_soft_limit.v);
+    }
+    if (opts->readahead_size.has) {
+        rocksdb_readoptions_set_readahead_size(reader, opts->readahead_size.v);
+    }
+    if (opts->max_skippable_internal_keys.has) {
+        rocksdb_readoptions_set_max_skippable_internal_keys(
+            reader, opts->max_skippable_internal_keys.v);
+    }
+    if (opts->merge_operand_count_threshold.has) {
+        rocksdb_readoptions_set_merge_operand_count_threshold(
+            reader, opts->merge_operand_count_threshold.v);
+    }
     return reader;
 }
 
@@ -85,6 +154,22 @@ static rocksdb_writeoptions_t *db_create_writer(db_write_opts_t *opts) {
     }
     if (opts->low_pri.has) {
         rocksdb_writeoptions_set_low_pri(writer, opts->low_pri.v ? 1 : 0);
+    }
+    if (opts->ignore_missing_column_families.has) {
+        rocksdb_writeoptions_set_ignore_missing_column_families(
+            writer, opts->ignore_missing_column_families.v ? 1 : 0);
+    }
+    if (opts->memtable_insert_hint_per_batch.has) {
+        rocksdb_writeoptions_set_memtable_insert_hint_per_batch(
+            writer, opts->memtable_insert_hint_per_batch.v ? 1 : 0);
+    }
+    if (opts->rate_limiter_priority.has) {
+        rocksdb_writeoptions_set_rate_limiter_priority(
+            writer, opts->rate_limiter_priority.v);
+    }
+    if (opts->protection_bytes_per_key.has) {
+        rocksdb_writeoptions_set_protection_bytes_per_key(
+            writer, opts->protection_bytes_per_key.v);
     }
     return writer;
 }

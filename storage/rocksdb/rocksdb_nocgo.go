@@ -129,3 +129,49 @@ type CFData struct {
 	Data []byte
 	CF   uint8
 }
+
+func (db *DB) Iter(opts *IteratorOptions) (*Iterator, error) {
+	return nil, ErrCgoRequired
+}
+
+type Iterator struct{}
+
+func (it *Iterator) Valid() bool {
+	return false
+}
+
+func (it *Iterator) Current() ([]byte, []byte) {
+	return nil, nil
+}
+
+func (it *Iterator) Next() ([]byte, []byte) {
+	return nil, nil
+}
+
+func (it *Iterator) Prev() ([]byte, []byte) {
+	return nil, nil
+}
+
+func (it *Iterator) SeekToFirst() ([]byte, []byte) {
+	return nil, nil
+}
+
+func (it *Iterator) SeekToLast() ([]byte, []byte) {
+	return nil, nil
+}
+
+func (it *Iterator) Seek(target []byte) ([]byte, []byte) {
+	return nil, nil
+}
+
+func (it *Iterator) SeekForPrev(target []byte) ([]byte, []byte) {
+	return nil, nil
+}
+
+func (it *Iterator) Err() error {
+	return ErrIteratorClosed
+}
+
+func (it *Iterator) Close() error {
+	return nil
+}

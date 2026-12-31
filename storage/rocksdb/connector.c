@@ -3,6 +3,7 @@
 #include "connector/cf.c"
 #include "connector/db.c"
 #include "connector/helpers.c"
+#include "connector/iter.c"
 #include "connector/merge_test.c"
 #include "connector/migrate.c"
 #include "connector/perf.c"

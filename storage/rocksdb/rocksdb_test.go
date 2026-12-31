@@ -1079,3 +1079,32 @@ func u64le(v uint64) []byte {
 	binary.LittleEndian.PutUint64(b, v)
 	return b
 }
+
+func TestWriterExtendedOptionsWrite(t *testing.T) {
+	var opts = testDatabaseOptions(t)
+	opts.Rocks.Writers = append(opts.Rocks.Writers, WriterOptions{
+		Sync:                        new(false),
+		IgnoreMissingColumnFamilies: new(true),
+		MemtableInsertHintPerBatch:  new(true),
+		RateLimiterPriority:         new(RATE_LIMITER_IO_USER),
+		ProtectionBytesPerKey:       new(uint64(8)),
+	})
+	var db, err = NewRocksDB(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("new rocksdb with extended writer: %v", err)
+	}
+	t.Cleanup(db.Close)
+	var werr error
+	if werr = db.Write(&WriteOptions{CF: 3, Writer: 1, Operation: OPERATION_PUT, Key: []byte("k1"), Value: []byte("v1")}); werr != nil {
+		t.Fatalf("write with extended writer: %v", werr)
+	}
+	var data *SingleData
+	if data, err = db.Read(&ReadOptions{CF: 3, Reader: 0, Key: []byte("k1")}); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	var value = data.Read()
+	if !bytes.Equal(value, []byte("v1")) {
+		t.Fatalf("read back = %q, want v1", value)
+	}
+	data.Close()
+}
